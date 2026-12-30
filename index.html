@@ -123,6 +123,8 @@
     <button id="makeBtn" type="button">会議録を作る</button>
 
     <section id="outputSection" hidden>
+        <p id="rebuildNote" class="hint" hidden></p>
+        <button id="restoreBtn" type="button" class="sub-btn" hidden>前の結果に戻す</button>
         <label for="finalText">仕上がり（直接直せます）</label>
         <textarea id="finalText" rows="16"></textarea>
         <p id="summary" class="hint" aria-live="polite"></p>
@@ -147,7 +149,7 @@
 
 <script>
     // ===== 調整するときは、ここだけを直す =====
-    const TOOL_VERSION = "2026-12-30f";
+    const TOOL_VERSION = "2026-12-30g";
 
     const OUTPUT_FORMAT = [
         "日　付：{日付}",
@@ -935,6 +937,20 @@
     const SPEAKER_NAME_HEADING = new RegExp(`^[^、。はがをにへでとも・\\s]{1,12}(?:${SPEAKER_TITLES})${HEADING_META}$`);
     const SPEAKER_SECTION_TITLE = /(?:発言者別|話者別)/;
 
+    // 文の途中の改行をつなぐ判定に使う定数
+    const BULLET_LINE = /^\s*(?:[・•]\s*|[-*]\s+|\d+[.)]\s+)/;
+    const JOIN_MIN_PARTICLE_LEN = 10;
+    const JOIN_END_STOP = /[。！？!?：:]$/;
+    const JOIN_NEXT_BLOCK_START = /^[【□■○●◆◇▼▽※→]/;
+    const JOIN_TO_VERBS = "述べ|説明|話し|話す|言|回答|答え|指摘|報告|質問|尋ね|要望|求め|提案|考え|思|感じ|期待|語|強調|評価|伝え|訴え|主張";
+    const JOIN_CONT_START = new RegExp(
+        `^(?:[、。」）]|を|[んンーぁぃぅぇぉっゃゅょァィゥェォッャュョ]|との|という|といった|とする|と(?:${JOIN_TO_VERBS})|が(?:[一-龥々、]|ある|あっ|あり|ない|なか|でき|出)|[はもにの][一-龥々ァ-ヴー0-9０-９、]|に(?:つい|対|よる|より|よっ)|で(?:[、一-龥々]|ある|あっ|あり|す。|した。|はな)|(?:から|まで)[、一-龥々])`
+    );
+    const JOIN_PREV_COMMA = /、$/;
+    const JOIN_PREV_PARTICLE = /[をがはのとや]$/;
+    const JOIN_KATAKANA_PREV_END = /[ァィゥェォッャュョー]$/;
+    const JOIN_KATAKANA_NEXT_START = /^[ァ-ヴー]{1,3}[をがはにのでとも]/;
+
     const AI_INTRO = "あなたは打合せ記録を直す担当者です。下の【直す文】は、発言を第三者の目線でまとめた文です。発言した人が話している文に直してください。";
     const AI_CONDITIONS = [
         "「確認した」「質問した」「尋ねた」「説明した」「指摘した」「紹介した」「示した」「述べた」など、発言したことを表す言葉を取り除く。",
@@ -1013,9 +1029,55 @@
             || SPEAKER_NAME_HEADING.test(label);
     }
 
+    // 見出し行かどうかの簡易判定（文の途中の改行をつなぐ前に見出しを守るため）
+    function isJoinHeadingLine(line) {
+        if (/^#{1,6}(?:\s|$)/.test(line)) return true;
+        const isBullet = BULLET_LINE.test(line);
+        const content = isBullet ? line.replace(BULLET_LINE, "").trim() : line;
+        const label = content.replace(/\*\*/g, "").trim().replace(/[：:]+$/, "").trim();
+        if (!label) return true;
+        if (isSpeakerHeadingLabel(label)) return true;
+        if (!isBullet && label.length <= 30 && !/。$/.test(content) && (HOMEWORK_HEADING.test(label) || SPEAKER_SECTION_TITLE.test(label))) return true;
+        return false;
+    }
+
+    // 文の途中で折り返された改行をつなぐ（空行・見出し・箇条書き・別文の境界は守る）
+    function joinBrokenLines(text) {
+        const rawLines = String(text || "").split("\n");
+        const out = [];
+        for (const rawLine of rawLines) {
+            const line = rawLine.trim();
+            if (!line) {
+                out.push("");
+                continue;
+            }
+            const prev = out.length > 0 ? out[out.length - 1] : "";
+            const canJoin = prev !== ""
+                && !isJoinHeadingLine(prev)
+                && !JOIN_END_STOP.test(prev)
+                && !BULLET_LINE.test(line)
+                && !isJoinHeadingLine(line)
+                && !JOIN_NEXT_BLOCK_START.test(line);
+            if (canJoin) {
+                const prevContent = prev.replace(BULLET_LINE, "").replace(/\*\*/g, "").trim();
+                const hitA = JOIN_CONT_START.test(line);
+                const hitB = JOIN_PREV_COMMA.test(prevContent)
+                    || (prevContent.length >= JOIN_MIN_PARTICLE_LEN && JOIN_PREV_PARTICLE.test(prevContent));
+                const hitC = JOIN_KATAKANA_PREV_END.test(prevContent) && JOIN_KATAKANA_NEXT_START.test(line);
+                if (hitA || hitB || hitC) {
+                    const sep = /[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(line) ? " " : "";
+                    out[out.length - 1] = prev + sep + line;
+                    continue;
+                }
+            }
+            out.push(line);
+        }
+        return out.join("\n");
+    }
+
     function parseSource(text) {
-        const bullet = /^\s*(?:[・•]\s*|[-*]\s+|\d+[.)]\s+)/;
-        const lines = cleanSourceText(text).split("\n").map(l => l.trim()).filter(Boolean);
+        const bullet = BULLET_LINE;
+        const lines = joinBrokenLines(cleanSourceText(text)).split("\n").map(l => l.trim()).filter(Boolean);
         const items = [];
         const dropped = [];
         let homeworkSection = false;
@@ -1237,6 +1299,7 @@
     }
 
     const WORK_KEY = "kaigirokuWork";
+    const REBUILD_NOTE_TEXT = "ツールが新しくなったので、元の文章から作り直しました。手で直した所やAIの返答を入れた所があれば、「前の結果に戻す」で戻せます。";
 
     let baseItems = [];
     let items = [];
@@ -1244,6 +1307,7 @@
     let lastBuilt = "";
     let made = false;
     let merged = "";
+    let previousText = "";
 
     const meetingDateEl = document.getElementById("meetingDate");
     const staffNameEl = document.getElementById("staffName");
@@ -1251,6 +1315,8 @@
     const rawLogEl = document.getElementById("rawLog");
     const makeBtn = document.getElementById("makeBtn");
     const outputSectionEl = document.getElementById("outputSection");
+    const rebuildNoteEl = document.getElementById("rebuildNote");
+    const restoreBtn = document.getElementById("restoreBtn");
     const finalTextEl = document.getElementById("finalText");
     const summaryEl = document.getElementById("summary");
     const voiceNoteEl = document.getElementById("voiceNote");
@@ -1330,16 +1396,25 @@
         }
     }
 
+    function updateRebuildNotice() {
+        const show = Boolean(previousText);
+        rebuildNoteEl.textContent = show ? REBUILD_NOTE_TEXT : "";
+        rebuildNoteEl.hidden = !show;
+        restoreBtn.hidden = !show;
+    }
+
     function saveWork() {
         try {
             sessionStorage.setItem(WORK_KEY, JSON.stringify({
+                toolVersion: TOOL_VERSION,
                 rawLog: rawLogEl.value,
                 meetingDate: meetingDateEl.value,
                 caseName: caseNameEl.value,
                 aiReply: aiReplyEl.value,
                 made,
                 merged,
-                finalText: finalTextEl.value
+                finalText: finalTextEl.value,
+                previousText
             }));
         } catch (e) {
             // sessionStorage が使えない環境では無視する
@@ -1367,11 +1442,25 @@
             baseItems = parsed.items;
             dropped = parsed.dropped;
             made = true;
-            merged = typeof data.merged === "string" ? data.merged : "";
-            items = merged ? mergeReply(baseItems, merged) : baseItems.slice();
-            render();
-            if (typeof data.finalText === "string") {
-                finalTextEl.value = data.finalText;
+
+            if (data.toolVersion !== TOOL_VERSION) {
+                merged = "";
+                aiReplyEl.value = "";
+                items = baseItems.slice();
+                render();
+                const savedFinal = typeof data.finalText === "string" ? data.finalText : "";
+                previousText = savedFinal && savedFinal !== finalTextEl.value ? savedFinal : "";
+                updateRebuildNotice();
+                saveWork();
+            } else {
+                merged = typeof data.merged === "string" ? data.merged : "";
+                items = merged ? mergeReply(baseItems, merged) : baseItems.slice();
+                render();
+                if (typeof data.finalText === "string") {
+                    finalTextEl.value = data.finalText;
+                }
+                previousText = typeof data.previousText === "string" ? data.previousText : "";
+                updateRebuildNotice();
             }
         }
     }
@@ -1473,9 +1562,24 @@
         made = true;
         merged = "";
         aiReplyEl.value = "";
+        previousText = "";
+        updateRebuildNotice();
         render();
         saveWork();
         outputSectionEl.scrollIntoView({ block: "start" });
+    });
+
+    restoreBtn.addEventListener("click", () => {
+        if (!previousText) return;
+        if (finalTextEl.value !== lastBuilt) {
+            if (!confirm("仕上がりの欄で直した内容は消えます。続けますか？")) {
+                return;
+            }
+        }
+        finalTextEl.value = previousText;
+        previousText = "";
+        updateRebuildNotice();
+        saveWork();
     });
 
     copyFinalBtn.addEventListener("click", () => {
@@ -1503,6 +1607,8 @@
         }
         items = mergeReply(baseItems, reply);
         merged = reply;
+        previousText = "";
+        updateRebuildNotice();
         render();
         saveWork();
         outputSectionEl.scrollIntoView({ block: "start" });
@@ -1528,6 +1634,8 @@
         lastBuilt = "";
         made = false;
         merged = "";
+        previousText = "";
+        updateRebuildNotice();
         summaryEl.textContent = "";
         voiceNoteEl.textContent = "";
         voiceNoteEl.hidden = true;
