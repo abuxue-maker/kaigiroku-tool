@@ -40,7 +40,7 @@
             margin-bottom: 5px;
             font-size: 0.9rem;
         }
-        textarea, input, select, .param-entry {
+        textarea, input, select {
             width: 100%;
             padding: 12px;
             margin-bottom: 15px;
@@ -48,25 +48,6 @@
             border-radius: 8px;
             box-sizing: border-box;
             font-size: 16px;
-        }
-        .param-entry {
-            display: flex;
-            gap: 10px;
-            align-items: center;
-        }
-        .param-entry input {
-            margin-bottom: 0;
-            flex: 1;
-        }
-        .param-entry span {
-            font-size: 0.8rem;
-            color: #666;
-            white-space: nowrap;
-        }
-        .btn-group {
-            display: flex;
-            gap: 10px;
-            margin-bottom: 20px;
         }
         button {
             flex: 1;
@@ -79,9 +60,6 @@
             font-weight: bold;
             cursor: pointer;
             min-height: 44px;
-        }
-        .param-entry button {
-            min-height: auto;
         }
         button:active {
             background-color: #0056b3;
@@ -106,19 +84,6 @@
             color: #666;
             margin-bottom: 10px;
         }
-        .add-btn {
-            background-color: #6c757d;
-            margin-bottom: 20px;
-        }
-        #instructionText, #formatText {
-            margin-bottom: 8px;
-        }
-        .reset-btn {
-            background-color: #6c757d;
-            padding: 8px 12px;
-            font-size: 0.85rem;
-            margin-bottom: 20px;
-        }
         label[for="aiReply"] {
             margin-top: 25px;
         }
@@ -129,10 +94,6 @@
             font-weight: bold;
             padding: 12px 0;
             cursor: pointer;
-        }
-        @media (max-width: 480px) {
-            .param-entry { flex-wrap: wrap; }
-            .param-entry input { flex: 1 1 calc(100% - 110px); }
         }
         #result {
             max-height: 40vh;
@@ -147,21 +108,7 @@
     <p id="offlineStatus" class="hint"></p>
 
     <details id="settings">
-        <summary>設定（語尾ルール・指示文・形式・改行）</summary>
-        <label>語尾・表現ルール（追加・更新可能）</label>
-        <div id="paramList">
-            <!-- ここにルールの入力欄が動的に追加される -->
-        </div>
-        <button class="add-btn" onclick="addParamRow()">＋ ルールを追加</button>
-
-        <label for="instructionText">AIへの指示文（保存されます）</label>
-        <textarea id="instructionText" rows="12"></textarea>
-        <button id="resetInstructionBtn" type="button" class="reset-btn">指示文を初期値に戻す</button>
-
-        <label for="formatText">出力の形式（保存されます）</label>
-        <textarea id="formatText" rows="9"></textarea>
-        <button id="resetFormatBtn" type="button" class="reset-btn">形式を初期値に戻す</button>
-
+        <summary>設定（改行の出し方）</summary>
         <label for="lineBreakMode">改行の出し方（保存されます）</label>
         <select id="lineBreakMode">
             <option value="blank">1行ずつ空ける（Locally AIなど、行がつながるとき）</option>
@@ -191,56 +138,57 @@
     <textarea id="aiReply" rows="8" placeholder="AIの返答をここに貼り付けてください"></textarea>
     <button type="button" onclick="tidyReply()">形を整える</button>
     <div id="tidyResult" class="result-area">ここに整えた会議録が表示されます</div>
+    <p id="itemCheck" class="hint" aria-live="polite"></p>
     <button type="button" id="tidyCopyBtn" class="copy-btn" onclick="copyTidyResult()">整えた会議録をコピー</button>
+    <p class="hint" id="toolVersion"></p>
 </div>
 
 <script>
-    const DEFAULT_INSTRUCTION = [
-        "あなたは打合せ記録を作る担当者です。下の【元の文章】は、発言を第三者の目線でまとめたものです。これを、発言の中身そのものを書いた箇条書きに直し、最後にある【出力形式】の「（ここに発言要旨）」の場所だけを置き換えてください。",
-        "",
-        "【条件】",
-        "1. 元の文章の1項目を「・」から始まる1行にする。順番を変えない。項目を減らさない。「課題」「ToDo」「次のアクション」などの項目も、最後まで全部書く。見出し、時刻、会議全体の説明は書かない。",
-        "2. 発言したことを表す文末は、どの行でも必ず取り除く。例：述べた、尋ねた、確認した、伝えた、指摘した、紹介した、説明した、報告した、期待を述べた、賛意を示した。",
-        "3. 取り除いた後は、発言した人が話している文にする。意見や事実は「〜である。」「〜だ。」、質問は「〜はどうか。」「〜か。」、確認は「〜という理解でよいか。」、希望は「〜したい。」「〜を期待する。」で終える。",
-        "4. 【書き換えルール】があれば、それを優先する。",
-        "5. 「合意した」「決定した」「提案した」は、会議で決まったことなので残す。",
-        "6. 元の文に「○○氏は」があり、発言したことを表す文末を取り除いたときは、必ず「○○氏によると」に変える。「提案した」などを残すときは「○○氏は」のままにする。「○○氏は」がないときは、だれの発言かを書き足さない。",
-        "7. 人名、数字、日付、理由、対象、具体例は省かない。書かれていないことを足さない。「です」「ます」は使わない。",
-        "",
-        "【直し方の例】",
-        "元：駐車場の利用について、現状と今後の見通しを尋ねた。",
-        "結果：・駐車場の利用について、現状と今後の見通しはどうか。",
-        "元：補助金の対象は市内の団体に限られる、という理解を確認した。",
-        "結果：・補助金の対象は市内の団体に限られるという理解でよいか。",
-        "元：年度内に工事が終わる見通しがあるかを確認した。",
-        "結果：・年度内に工事が終わる見通しはあるか。",
-        "元：高齢の利用者に向けた、分かりやすい案内が早く整うことへの期待を述べた。",
-        "結果：・高齢の利用者に向けた、分かりやすい案内が早く整うことを期待する。",
-        "元：受付の窓口を増やすべきだと述べた。",
-        "結果：・受付の窓口を増やすべきである。",
-        "元：工事が長引くと、近くの店の売上減につながり得ると述べた。",
-        "結果：・工事が長引くと、近くの店の売上減につながり得る。",
-        "元：人手を集める難しさを指摘し、休日に開館できない例を紹介した。",
-        "結果：・人手を集めることが難しい。休日に開館できない例がある。",
-        "元：地域の交流が重要だとし、夜間開館の取り組みに賛意を示した。",
-        "結果：・地域の交流が重要であり、夜間開館の取り組みに賛成である。",
-        "元：進展があれば、改めて話を聞きたいと伝えた。",
-        "結果：・進展があれば、改めて話を聞きたい。",
-        "元：高橋氏は、駐車場が足りないと述べた。",
-        "結果：・高橋氏によると、駐車場が不足している。",
-        "元：田村氏は、去年の来場者が500人だったと報告した。",
-        "結果：・田村氏によると、去年の来場者は500人だった。",
-        "元：西川氏は、代わりに公民館を使う案を示し、定員は60人であると説明した。",
-        "結果：・西川氏によると、代わりに公民館を使う案があり、定員は60人である。"
-    ].join("\n");
+    // 調整するときは、ここだけを直す
+    const TOOL_VERSION = "2026-12-30";
 
-    const DEFAULT_FORMAT = [
+    const INTRO = "あなたは打合せ記録を作る担当者です。下の【元の文章】は、発言を第三者の目線でまとめたものです。これを、発言の中身そのものを書いた箇条書きに直し、最後にある【出力形式】の「（ここに宿題）」と「（ここに発言要旨）」の場所だけを置き換えてください。";
+
+    const CONDITIONS = [
+        "元の文章の1項目を「・」から始まる1行にする。順番を変えない。項目を減らさない。「課題」などの項目も、最後まで全部書く。元の文章のどの項目も、宿題か発言要旨のどちらか一方に必ず書く。見出し、時刻、会議全体の説明は書かない。",
+        "発言したことを表す文末は、どの行でも必ず取り除く。例：述べた、尋ねた、確認した、伝えた、指摘した、紹介した、説明した、報告した、期待を述べた、賛意を示した。",
+        "取り除いた後は、発言した人が話している文にする。意見や事実は「〜である。」「〜だ。」、質問は「〜はどうか。」「〜か。」、確認は「〜という理解でよいか。」、希望は「〜したい。」「〜を期待する。」で終える。",
+        "「合意した」「決定した」「提案した」は、会議で決まったことなので残す。",
+        "元の文に「○○氏は」があり、発言したことを表す文末を取り除いたときは、必ず「○○氏によると」に変える。「提案した」などを残すときは「○○氏は」のままにする。「○○氏は」がないときは、だれの発言かを書き足さない。",
+        "人名、数字、日付、理由、対象、具体例は省かない。書かれていないことを足さない。「です」「ます」は使わない。",
+        "宿題は、会議の後にだれかがすると決まった作業のこと。「ToDo」「次のアクション」「宿題」の項目と、「〜することになった」「〜までに提出する」などの文が当たる。1つにつき「・宿題：」から始まる1行にし、担当者と期限を書く。担当者や期限が書かれていないときは、足さない。",
+        "質問、意見、期待、要望、会議で決まった日時や方針、まだ決まっていないことは宿題ではない。宿題が1つもないときは「・宿題なし」とだけ書く。"
+    ];
+
+    const EXAMPLES = [
+        ["駐車場の利用について、現状と今後の見通しを尋ねた。", "・駐車場の利用について、現状と今後の見通しはどうか。"],
+        ["補助金の対象は市内の団体に限られる、という理解を確認した。", "・補助金の対象は市内の団体に限られるという理解でよいか。"],
+        ["年度内に工事が終わる見通しがあるかを確認した。", "・年度内に工事が終わる見通しはあるか。"],
+        ["高齢の利用者に向けた、分かりやすい案内が早く整うことへの期待を述べた。", "・高齢の利用者に向けた、分かりやすい案内が早く整うことを期待する。"],
+        ["受付の窓口を増やすべきだと述べた。", "・受付の窓口を増やすべきである。"],
+        ["工事が長引くと、近くの店の売上減につながり得ると述べた。", "・工事が長引くと、近くの店の売上減につながり得る。"],
+        ["人手を集める難しさを指摘し、休日に開館できない例を紹介した。", "・人手を集めることが難しい。休日に開館できない例がある。"],
+        ["地域の交流が重要だとし、夜間開館の取り組みに賛意を示した。", "・地域の交流が重要であり、夜間開館の取り組みに賛成である。"],
+        ["進展があれば、改めて話を聞きたいと伝えた。", "・進展があれば、改めて話を聞きたい。"],
+        ["高橋氏は、駐車場が足りないと述べた。", "・高橋氏によると、駐車場が不足している。"],
+        ["田村氏は、去年の来場者が500人だったと報告した。", "・田村氏によると、去年の来場者は500人だった。"],
+        ["西川氏は、代わりに公民館を使う案を示し、定員は60人であると説明した。", "・西川氏によると、代わりに公民館を使う案があり、定員は60人である。"]
+    ];
+
+    const HOMEWORK_EXAMPLES = [
+        ["森氏は、会場の見積もりを3月8日までに取ることになった。", "・宿題：森氏が会場の見積もりを取る（3月8日まで）"],
+        ["見本の送付は、業者側が来週までに行うことになった。", "・宿題：業者側が見本を送付する（来週まで）"],
+        ["森氏：参加者名簿の作成", "・宿題：森氏が参加者名簿を作成する"],
+        ["進展があれば、改めて話を聞きたいと伝えた。", "宿題ではない。発言要旨に書く。"]
+    ];
+
+    const OUTPUT_FORMAT = [
         "日　付：{日付}",
         "対応者：{対応者}",
         "案　件：{案件}",
         "",
         "・説明内容について了",
-        "・宿題なし",
+        "{宿題}",
         "",
         "（主な発言）",
         "{発言要旨}"
@@ -250,16 +198,13 @@
     let generatedPrompt = "";
     let tidiedText = "";
 
+    const toolVersionEl = document.getElementById('toolVersion');
+    if (toolVersionEl) {
+        toolVersionEl.textContent = "版：" + TOOL_VERSION;
+    }
+
     // 保存された設定を読み込む
     window.onload = function() {
-        const savedInstruction = localStorage.getItem('instructionText3');
-        const instructionEl = document.getElementById('instructionText');
-        instructionEl.value = savedInstruction === null ? DEFAULT_INSTRUCTION : savedInstruction;
-
-        const savedFormat = localStorage.getItem('formatText');
-        const formatEl = document.getElementById('formatText');
-        formatEl.value = savedFormat === null ? DEFAULT_FORMAT : savedFormat;
-
         const savedLineBreakMode = localStorage.getItem('lineBreakMode');
         const lineBreakModeEl = document.getElementById('lineBreakMode');
         lineBreakModeEl.value = (savedLineBreakMode === 'blank' || savedLineBreakMode === 'plain') ? savedLineBreakMode : 'blank';
@@ -270,92 +215,32 @@
             staffNameEl.value = savedStaffName;
         }
 
-        const savedParams = JSON.parse(localStorage.getItem('endingParams') || '[]');
-        if (savedParams.length === 0) {
-            addParamRow("〜と述べた", "〜である。");
-        } else {
-            savedParams.forEach(p => addParamRow(p.before, p.after));
-        }
-
-        instructionEl.addEventListener('input', saveSettings);
-        formatEl.addEventListener('input', saveSettings);
         lineBreakModeEl.addEventListener('change', saveSettings);
         staffNameEl.addEventListener('input', saveSettings);
-
-        document.getElementById('resetInstructionBtn').addEventListener('click', () => {
-            if (confirm("AIへの指示文を初期値に戻しますか？")) {
-                instructionEl.value = DEFAULT_INSTRUCTION;
-                saveSettings();
-            }
-        });
-
-        document.getElementById('resetFormatBtn').addEventListener('click', () => {
-            if (confirm("出力の形式を初期値に戻しますか？")) {
-                formatEl.value = DEFAULT_FORMAT;
-                saveSettings();
-            }
-        });
 
         isInitialized = true;
     };
 
-    // ルール入力欄を追加する関数
-    function addParamRow(before = "", after = "") {
-        const container = document.getElementById('paramList');
-        const div = document.createElement('div');
-        div.className = 'param-entry';
-
-        const beforeLabel = document.createElement('span');
-        beforeLabel.textContent = '修正前';
-
-        const beforeInput = document.createElement('input');
-        beforeInput.type = 'text';
-        beforeInput.className = 'p-before';
-        beforeInput.placeholder = '例：〜と述べた';
-        beforeInput.value = before ?? "";
-        beforeInput.addEventListener('input', saveSettings);
-
-        const arrow = document.createElement('span');
-        arrow.textContent = '→';
-
-        const afterLabel = document.createElement('span');
-        afterLabel.textContent = '修正後';
-
-        const afterInput = document.createElement('input');
-        afterInput.type = 'text';
-        afterInput.className = 'p-after';
-        afterInput.placeholder = '例：〜である。';
-        afterInput.value = after ?? "";
-        afterInput.addEventListener('input', saveSettings);
-
-        const removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.textContent = '×';
-        removeBtn.style.cssText = 'padding:5px; flex:0; width:40px; background:#dc3545;';
-        removeBtn.addEventListener('click', () => {
-            div.remove();
-            saveSettings();
-        });
-
-        div.append(beforeLabel, beforeInput, arrow, afterLabel, afterInput, removeBtn);
-        container.appendChild(div);
-    }
-
     // 設定を保存する関数
     function saveSettings() {
         if (!isInitialized) return;
-        const rows = document.querySelectorAll('.param-entry');
-        const params = [];
-        rows.forEach(row => {
-            const before = row.querySelector('.p-before').value;
-            const after = row.querySelector('.p-after').value;
-            if (before || after) params.push({before, after});
-        });
-        localStorage.setItem('endingParams', JSON.stringify(params));
-        localStorage.setItem('instructionText3', document.getElementById('instructionText').value);
-        localStorage.setItem('formatText', document.getElementById('formatText').value);
         localStorage.setItem('lineBreakMode', document.getElementById('lineBreakMode').value);
         localStorage.setItem('staffName', document.getElementById('staffName').value);
+    }
+
+    function buildInstruction() {
+        return [
+            INTRO,
+            "",
+            "【条件】",
+            ...CONDITIONS.map((c, i) => `${i + 1}. ${c}`),
+            "",
+            "【直し方の例】",
+            ...EXAMPLES.flatMap(([before, after]) => [`元：${before}`, `結果：${after}`]),
+            "",
+            "【宿題の例】",
+            ...HOMEWORK_EXAMPLES.flatMap(([before, after]) => [`元：${before}`, `結果：${after}`])
+        ].join("\n");
     }
 
     function formatJapaneseDate(dateValue) {
@@ -393,52 +278,31 @@
             return;
         }
 
-        const instruction = document.getElementById('instructionText').value.trim();
-        const format = document.getElementById('formatText').value.trim();
         const useBlankLines = document.getElementById('lineBreakMode').value === "blank";
 
-        const rows = document.querySelectorAll('.param-entry');
-        const rules = [];
-        rows.forEach(row => {
-            const before = row.querySelector('.p-before').value.trim();
-            const after = row.querySelector('.p-after').value.trim();
-            if (before && after) {
-                rules.push(`・修正前「${before}」 → 修正後「${after}」`);
-            }
-        });
+        const replacements = {
+            "{日付}": formatJapaneseDate(document.getElementById('meetingDate').value),
+            "{対応者}": document.getElementById('staffName').value.trim(),
+            "{案件}": document.getElementById('caseName').value.trim(),
+            "{宿題}": "（ここに宿題）",
+            "{発言要旨}": "（ここに発言要旨）"
+        };
+        let filledFormat = OUTPUT_FORMAT.replace(/\{(日付|対応者|案件|宿題|発言要旨)\}/g, (match) => replacements[match]);
+        let copyInstruction = "下の【出力形式】を1行目から順に、そのまま書き写して出力してください。すでに書かれている行、空欄、「◯」は変えず、元の文章から埋めないでください。宿題は「（ここに宿題）」の場所に、発言要旨の箇条書きは「（ここに発言要旨）」の場所にだけ書いてください。宿題を書いた後は、必ず「（主な発言）」の行を書き、その下に発言要旨を書いてください。「【出力形式】」という行、前置き、説明は書かないでください。";
+        if (useBlankLines) {
+            filledFormat = filledFormat
+                .split(/\r?\n/)
+                .filter(line => line.trim() !== "")
+                .join("\n\n");
+            copyInstruction = "下の【出力形式】を1行目から順に、そのまま書き写して出力してください。すでに書かれている行、空欄、「◯」は変えず、元の文章から埋めないでください。宿題は「（ここに宿題）」の場所に、発言要旨の箇条書きは「（ここに発言要旨）」の場所にだけ書いてください。宿題を書いた後は、必ず「（主な発言）」の行を書き、その下に発言要旨を書いてください。行と行の間の空行も、そのまま残してください。宿題と発言要旨の箇条書きも、1項目ごとに空行を1行はさんでください。「【出力形式】」という行、前置き、説明は書かないでください。";
+        }
 
-        const sections = [];
-        if (instruction) {
-            sections.push(instruction);
-        }
-        if (rules.length > 0) {
-            sections.push("【書き換えルール】\n" + rules.join("\n"));
-        }
-        sections.push(`【元の文章】\n${log}\n【元の文章はここまで】`);
-        if (format) {
-            const replacements = {
-                "{日付}": formatJapaneseDate(document.getElementById('meetingDate').value),
-                "{対応者}": document.getElementById('staffName').value.trim(),
-                "{案件}": document.getElementById('caseName').value.trim(),
-                "{発言要旨}": "（ここに発言要旨）"
-            };
-            let filledFormat = format.replace(/\{(日付|対応者|案件|発言要旨)\}/g, (match) => replacements[match]);
-            let copyInstruction = "下の【出力形式】を1行目から順に、そのまま書き写して出力してください。すでに書かれている行、空欄、「◯」は変えず、元の文章から埋めないでください。箇条書きは「（ここに発言要旨）」の場所にだけ書いてください。「【出力形式】」という行、前置き、説明は書かないでください。";
-            if (useBlankLines) {
-                filledFormat = filledFormat
-                    .split(/\r?\n/)
-                    .filter(line => line.trim() !== "")
-                    .join("\n\n");
-                copyInstruction = "下の【出力形式】を1行目から順に、そのまま書き写して出力してください。すでに書かれている行、空欄、「◯」は変えず、元の文章から埋めないでください。箇条書きは「（ここに発言要旨）」の場所にだけ書いてください。行と行の間の空行も、そのまま残してください。発言要旨の箇条書きも、1項目ごとに空行を1行はさんでください。「【出力形式】」という行、前置き、説明は書かないでください。";
-            }
-            sections.push(copyInstruction);
-            sections.push(`【出力形式】\n${filledFormat}`);
-        } else {
-            const fallbackInstruction = useBlankLines
-                ? "条件とルールを守り、発言の要旨の箇条書きだけを出力してください。1項目ごとに空行を1行はさんでください。"
-                : "条件とルールを守り、発言の要旨の箇条書きだけを出力してください。";
-            sections.push(fallbackInstruction);
-        }
+        const sections = [
+            buildInstruction(),
+            `【元の文章】\n${log}\n【元の文章はここまで】`,
+            copyInstruction,
+            `【出力形式】\n${filledFormat}`
+        ];
 
         generatedPrompt = sections.join("\n\n");
 
@@ -453,7 +317,7 @@
             .filter(line => !line.startsWith("```"))
             .join("\n");
 
-        const placeholderRe = /\{(日付|対応者|案件|発言要旨)\}/;
+        const placeholderRe = /\{(日付|対応者|案件|宿題|発言要旨)\}/;
         const formatLines = String(format || "").replace(/\r\n?/g, "\n").split("\n");
         const headings = [];
         for (let i = 0; i < formatLines.length; i++) {
@@ -507,15 +371,77 @@
         return output.join("\n");
     }
 
+    function ensureMainHeading(text) {
+        const normalized = String(text || "").replace(/\r\n?/g, "\n");
+        const lines = normalized.split("\n");
+        if (lines.some(line => line.startsWith("（主な発言）"))) {
+            return text;
+        }
+        let lastHwIdx = -1;
+        for (let i = 0; i < lines.length; i++) {
+            if (lines[i].startsWith("・宿題")) {
+                lastHwIdx = i;
+            }
+        }
+        if (lastHwIdx === -1) {
+            return text;
+        }
+        let nextIdx = lastHwIdx + 1;
+        while (nextIdx < lines.length && lines[nextIdx].trim() === "") {
+            nextIdx++;
+        }
+        return [
+            ...lines.slice(0, lastHwIdx + 1),
+            "",
+            "（主な発言）",
+            ...lines.slice(nextIdx)
+        ].join("\n");
+    }
+
+    function countSourceItems(text) {
+        const cleaned = cleanSourceText(text);
+        if (!cleaned) return 0;
+        const itemRe = /^\s*(?:[・•]|(?:[-*]|\d+[.)])\s)/;
+        return cleaned.split("\n").filter(line => itemRe.test(line)).length;
+    }
+
+    function countResultItems(text) {
+        return String(text || "")
+            .replace(/\r\n?/g, "\n")
+            .split("\n")
+            .map(line => line.trim())
+            .filter(line => line.startsWith("・") && line !== "・説明内容について了" && line !== "・宿題なし")
+            .length;
+    }
+
     function tidyReply() {
         const rawReply = document.getElementById('aiReply').value;
         if (!rawReply.trim()) {
             alert("AIの返答を貼り付けてください");
             return;
         }
-        const format = document.getElementById('formatText').value;
-        tidiedText = restoreLayout(rawReply, format);
+        tidiedText = ensureMainHeading(restoreLayout(rawReply, OUTPUT_FORMAT));
         document.getElementById('tidyResult').textContent = tidiedText;
+
+        const itemCheckEl = document.getElementById('itemCheck');
+        const sourceCount = countSourceItems(document.getElementById('rawLog').value);
+        if (sourceCount === 0) {
+            itemCheckEl.textContent = "";
+            itemCheckEl.style.color = "";
+            itemCheckEl.style.fontWeight = "";
+        } else {
+            const resultCount = countResultItems(tidiedText);
+            if (sourceCount === resultCount) {
+                itemCheckEl.textContent = `項目の数は元の文章と同じです（${resultCount}項目）。`;
+                itemCheckEl.style.color = "";
+                itemCheckEl.style.fontWeight = "";
+            } else {
+                itemCheckEl.textContent = `元の文章は${sourceCount}項目、返答は${resultCount}項目です。抜けや重複がないか見比べてください。`;
+                itemCheckEl.style.color = "#dc3545";
+                itemCheckEl.style.fontWeight = "bold";
+            }
+        }
+
         document.getElementById('tidyCopyBtn').style.display = "block";
     }
 
