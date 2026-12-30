@@ -149,7 +149,7 @@
 
 <script>
     // ===== 調整するときは、ここだけを直す =====
-    const TOOL_VERSION = "2026-12-30g";
+    const TOOL_VERSION = "2026-12-30h";
 
     const OUTPUT_FORMAT = [
         "日　付：{日付}",
@@ -922,8 +922,8 @@
         `(のでは|べきだ?|[たかるいだうくむ])と(?!${NOT_QUOTED_AFTER_TO})[^。、]{0,14}(?:を(?:ついた|漏らした|もらした|見せた|示した|のぞかせた|述べた|語った|説明した|訴えた)|が(?:指摘した|述べた|話した|訴えた|説明した|要望した))$`
     );
 
-    // 宿題とみなす見出しと文
-    const HOMEWORK_HEADING = /ToDo|TODO|To Do|タスク|宿題|次のアクション|アクションアイテム|ネクストアクション/i;
+    // 宿題とみなす見出しと文（「タスクフォース」は宿題にしない）
+    const HOMEWORK_HEADING = /ToDo|TODO|To Do|タスク(?!フォース)|宿題|次のアクション|アクションアイテム|ネクストアクション/i;
     const HOMEWORK_SENTENCE = /(?:までに.*|(?:氏|さん|側|担当|課|部|委員|発言者\d+)[がは].*)(?:ことになった|こととなった|こととした)$/;
 
     // 発言者の役職一覧と、文頭・見出しの発言者判定
@@ -1196,9 +1196,21 @@
             const cleanBody = source.replace(/\*\*/g, "").trim();
             const isHomeworkSentence = HOMEWORK_SENTENCE.test(cleanBody.replace(/。$/, ""));
             const homework = homeworkSection || isHomeworkSentence;
-            let homeworkText = homework
-                ? cleanBody.replace(/。$/, "").replace(/(?:ことになった|こととなった|こととした)$/, "")
-                : "";
+            let homeworkText = "";
+            if (homework) {
+                // 宿題の欄は、「た」で終わる文（決まったこと以外）だけ発言の言い回しを直し、これからの予定はそのまま残す
+                homeworkText = cleanBody.replace(/。$/, "").split("。").map(part => {
+                    const s = part.trim();
+                    if (!s) return "";
+                    if (/(?:ことになった|こととなった|こととした)$/.test(s)) {
+                        return s.replace(/(?:ことになった|こととなった|こととした)$/, "");
+                    }
+                    if (/た$/.test(s)) {
+                        return rewriteItem(s).replace(/。$/, "");
+                    }
+                    return s;
+                }).filter(Boolean).join("。");
+            }
             if (homeworkSection && homeworkOwner && homeworkText && !homeworkText.startsWith(`${homeworkOwner}：`) && !homeworkText.startsWith(`${homeworkOwner}:`)) {
                 homeworkText = `${homeworkOwner}：${homeworkText}`;
             }
@@ -1300,6 +1312,7 @@
 
     const WORK_KEY = "kaigirokuWork";
     const REBUILD_NOTE_TEXT = "ツールが新しくなったので、元の文章から作り直しました。手で直した所やAIの返答を入れた所があれば、「前の結果に戻す」で戻せます。";
+    const SHOWING_PREVIOUS_TEXT = "前の結果を表示しています。いまの版で作り直すには「会議録を作る」を押してください。";
 
     let baseItems = [];
     let items = [];
@@ -1308,6 +1321,7 @@
     let made = false;
     let merged = "";
     let previousText = "";
+    let showingPrevious = false;
 
     const meetingDateEl = document.getElementById("meetingDate");
     const staffNameEl = document.getElementById("staffName");
@@ -1355,6 +1369,10 @@
         return String(text || "")
             .replace(/\r\n?/g, "\n")
             .replace(/[ \t]*\[\d{1,2}:\d{2}(?::\d{2})?\]\([^)]*\)/g, "")
+            // 文末の「。」の直前・直後と行末にある1〜3桁の注番号（[1]、[2][3]、［1］）を取り除く
+            .replace(/[ \t]*(?:(?:\[[0-9０-９]{1,3}\]|［[0-9０-９]{1,3}］)[ \t]*)+。/g, "。")
+            .replace(/。(?:[ \t]*(?:\[[0-9０-９]{1,3}\]|［[0-9０-９]{1,3}］))+/g, "。")
+            .replace(/[ \t]*(?:(?:\[[0-9０-９]{1,3}\]|［[0-9０-９]{1,3}］)[ \t]*)+$/gm, "")
             .replace(/[^\S\n]+$/gm, "")
             .replace(/\n{3,}/g, "\n\n")
             .trim();
@@ -1397,10 +1415,19 @@
     }
 
     function updateRebuildNotice() {
-        const show = Boolean(previousText);
-        rebuildNoteEl.textContent = show ? REBUILD_NOTE_TEXT : "";
-        rebuildNoteEl.hidden = !show;
-        restoreBtn.hidden = !show;
+        if (previousText) {
+            rebuildNoteEl.textContent = REBUILD_NOTE_TEXT;
+            rebuildNoteEl.hidden = false;
+            restoreBtn.hidden = false;
+        } else if (showingPrevious) {
+            rebuildNoteEl.textContent = SHOWING_PREVIOUS_TEXT;
+            rebuildNoteEl.hidden = false;
+            restoreBtn.hidden = true;
+        } else {
+            rebuildNoteEl.textContent = "";
+            rebuildNoteEl.hidden = true;
+            restoreBtn.hidden = true;
+        }
     }
 
     function saveWork() {
@@ -1414,7 +1441,8 @@
                 made,
                 merged,
                 finalText: finalTextEl.value,
-                previousText
+                previousText,
+                showingPrevious
             }));
         } catch (e) {
             // sessionStorage が使えない環境では無視する
@@ -1450,6 +1478,7 @@
                 render();
                 const savedFinal = typeof data.finalText === "string" ? data.finalText : "";
                 previousText = savedFinal && savedFinal !== finalTextEl.value ? savedFinal : "";
+                showingPrevious = false;
                 updateRebuildNotice();
                 saveWork();
             } else {
@@ -1460,6 +1489,7 @@
                     finalTextEl.value = data.finalText;
                 }
                 previousText = typeof data.previousText === "string" ? data.previousText : "";
+                showingPrevious = Boolean(data.showingPrevious) && !previousText;
                 updateRebuildNotice();
             }
         }
@@ -1563,6 +1593,7 @@
         merged = "";
         aiReplyEl.value = "";
         previousText = "";
+        showingPrevious = false;
         updateRebuildNotice();
         render();
         saveWork();
@@ -1578,6 +1609,7 @@
         }
         finalTextEl.value = previousText;
         previousText = "";
+        showingPrevious = true;
         updateRebuildNotice();
         saveWork();
     });
@@ -1608,6 +1640,7 @@
         items = mergeReply(baseItems, reply);
         merged = reply;
         previousText = "";
+        showingPrevious = false;
         updateRebuildNotice();
         render();
         saveWork();
@@ -1635,6 +1668,7 @@
         made = false;
         merged = "";
         previousText = "";
+        showingPrevious = false;
         updateRebuildNotice();
         summaryEl.textContent = "";
         voiceNoteEl.textContent = "";
