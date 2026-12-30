@@ -147,7 +147,7 @@
 
 <script>
     // ===== 調整するときは、ここだけを直す =====
-    const TOOL_VERSION = "2026-12-30e";
+    const TOOL_VERSION = "2026-12-30f";
 
     const OUTPUT_FORMAT = [
         "日　付：{日付}",
@@ -232,6 +232,129 @@
     const SPEECH_VERB_PAST = buildSpeechVerbPattern("past");
     const SPEECH_VERB_RENYO = buildSpeechVerbPattern("renyo");
 
+    // 名詞＋「を示した」「が示された」などをまとめて扱うための動詞の一覧（基本：能動・受け身・自動）
+    const SHOW_VERBS = {
+        active: {
+            suru: ["表明する", "明らかにする", "口にする", "披露する", "強調する", "説明する", "報告する", "主張する"],
+            ichidan: ["述べる", "伝える", "寄せる", "添える", "挙げる", "訴える", "見せる"],
+            su: ["示す", "話す", "明かす", "漏らす", "出す", "表す"],
+            ru: ["語る"]
+        },
+        passive: {
+            ichidan: ["示される", "述べられる", "表明される", "伝えられる", "語られる", "明らかにされる", "出される", "寄せられる", "挙げられる", "聞かれる", "表される", "漏らされる", "見られる", "出る"],
+            ru: ["上がる"],
+            aru: ["ある"]
+        }
+    };
+
+    // 引用（との・という）＋SPEECH_NOUNS のときだけ追加で消す動詞の一覧（能動・受け身・自動）
+    const QUOTED_SHOW_VERBS_EXTRA = {
+        active: {
+            suru: ["展開する", "発する", "呈する", "吐露する", "あらわにする", "開陳する", "新たにする"],
+            bareSuru: ["する"],
+            ichidan: ["重ねる", "投げかける", "にじませる", "のぞかせる", "打ち明ける", "ぶつける", "強める", "深める", "並べる", "まとめる", "唱える", "加える"],
+            su: ["打ち出す", "繰り返す", "残す", "交わす"],
+            ru: ["つづる"],
+            u: ["行う", "もらう"],
+            ku: ["抱く", "貫く"],
+            nai: ["崩さない"]
+        },
+        passive: {
+            ichidan: [
+                "展開される", "なされる", "発せられる", "訴えられる", "主張される", "添えられる",
+                "加えられる", "打ち出される", "投げかけられる", "呈される", "繰り返される", "交わされる",
+                "示唆される", "強調される", "説明される", "報告される", "紹介される", "披露される",
+                "まとめられる", "うかがえる", "感じられる"
+            ],
+            su: ["飛び出す"],
+            ru: ["こもる"],
+            u: ["飛び交う"],
+            ku: ["続く"],
+            mu: ["にじむ"]
+        }
+    };
+
+    // 2つの動詞グループを合体する
+    function mergeVerbGroups(a, b) {
+        const out = {};
+        for (const [k, list] of Object.entries(a)) out[k] = list.slice();
+        for (const [k, list] of Object.entries(b)) out[k] = (out[k] || []).concat(list);
+        return out;
+    }
+
+    // SHOW_VERBS から文末用・途中用・過去形・連用形・取り残し検出用の表現を作る
+    function buildShowVerbPattern(group, kind) {
+        const table = {
+            suru: [/する$/, { end: "した|していた|している|する", mid: "して?", past: "した", renyo: "し", leftover: "した|していた|している|する" }],
+            bareSuru: [/する$/, { end: "した|していた|している|する", mid: "して?", past: "した", renyo: "し", leftover: "した|していた|している|する" }],
+            ichidan: [/る$/, { end: "た|ていた|ている|る", mid: "て?", past: "た", renyo: "", leftover: "た|ていた|ている|る" }],
+            su: [/す$/, { end: "した|していた|している|す", mid: "して?", past: "した", renyo: "し", leftover: "した|していた|している|す" }],
+            ru: [/る$/, { end: "った|っていた|っている|る", mid: "り|って", past: "った", renyo: "り", leftover: "った|っていた|っている|る" }],
+            u: [/う$/, { end: "った|っていた|っている|う", mid: "い|って", past: "った", renyo: "い", leftover: "った|っていた|っている|う" }],
+            ku: [/く$/, { end: "いた|いていた|いている|く", mid: "き|いて", past: "いた", renyo: "き", leftover: "いた|いていた|いている|く" }],
+            mu: [/む$/, { end: "んだ|んでいた|んでいる|む", mid: "み|んで", past: "んだ", renyo: "み", leftover: "んだ|んでいた|んでいる|む" }],
+            nai: [/ない$/, { end: "なかった|ない", mid: "ず|ないで", past: "なかった", renyo: "ず", leftover: "なかった|ない" }],
+            aru: [/る$/, { end: "った|る", mid: "り|って", past: "った", renyo: "り", leftover: "った" }]
+        };
+        const parts = [];
+        for (const [type, list] of Object.entries(group)) {
+            const [tail, suffixes] = table[type];
+            const stems = list.map(v => v.replace(tail, "")).sort((a, b) => b.length - a.length);
+            if (stems.length === 1 && stems[0] === "") {
+                parts.push(`(?:${suffixes[kind]})`);
+            } else {
+                parts.push(`(?:${stems.join("|")})(?:${suffixes[kind]})`);
+            }
+        }
+        return `(?:${parts.join("|")})`;
+    }
+    const SHOW_ACTIVE_END = buildShowVerbPattern(SHOW_VERBS.active, "end");
+    const SHOW_ACTIVE_MID = buildShowVerbPattern(SHOW_VERBS.active, "mid");
+    const SHOW_ACTIVE_PAST = buildShowVerbPattern(SHOW_VERBS.active, "past");
+    const SHOW_ACTIVE_RENYO = buildShowVerbPattern(SHOW_VERBS.active, "renyo");
+    const SHOW_PASSIVE_END = buildShowVerbPattern(SHOW_VERBS.passive, "end");
+    const SHOW_PASSIVE_MID = buildShowVerbPattern(SHOW_VERBS.passive, "mid");
+    const SHOW_PASSIVE_PAST = buildShowVerbPattern(SHOW_VERBS.passive, "past");
+    const SHOW_PASSIVE_RENYO = buildShowVerbPattern(SHOW_VERBS.passive, "renyo");
+    const SHOW_PASSIVE_LEFTOVER = buildShowVerbPattern(SHOW_VERBS.passive, "leftover");
+    const SHOW_PARTICLE_END = `(?:を${SHOW_ACTIVE_END}|が${SHOW_PASSIVE_END})`;
+    const SHOW_PARTICLE_LEFTOVER = `(?:を${SHOW_ACTIVE_END}|が${SHOW_PASSIVE_LEFTOVER})`;
+    const SHOW_PARTICLE_MID = `(?:を${SHOW_ACTIVE_MID}|が${SHOW_PASSIVE_MID})`;
+    const SHOW_PARTICLE_PAST = `(?:を${SHOW_ACTIVE_PAST}|が${SHOW_PASSIVE_PAST})`;
+    const SHOW_PARTICLE_RENYO = `(?:を${SHOW_ACTIVE_RENYO}|が${SHOW_PASSIVE_RENYO})`;
+
+    // 引用（との・という）＋SPEECH_NOUNS 用の拡張 SHOW_VERBS パターン
+    const QUOTED_SHOW_ACTIVE_GROUP = mergeVerbGroups(SHOW_VERBS.active, QUOTED_SHOW_VERBS_EXTRA.active);
+    const QUOTED_SHOW_PASSIVE_GROUP = mergeVerbGroups(SHOW_VERBS.passive, QUOTED_SHOW_VERBS_EXTRA.passive);
+    const QUOTED_ACTIVE_END = buildShowVerbPattern(QUOTED_SHOW_ACTIVE_GROUP, "end");
+    const QUOTED_ACTIVE_MID = buildShowVerbPattern(QUOTED_SHOW_ACTIVE_GROUP, "mid");
+    const QUOTED_ACTIVE_PAST = buildShowVerbPattern(QUOTED_SHOW_ACTIVE_GROUP, "past");
+    const QUOTED_ACTIVE_RENYO = buildShowVerbPattern(QUOTED_SHOW_ACTIVE_GROUP, "renyo");
+    const QUOTED_PASSIVE_END = buildShowVerbPattern(QUOTED_SHOW_PASSIVE_GROUP, "end");
+    const QUOTED_PASSIVE_MID = buildShowVerbPattern(QUOTED_SHOW_PASSIVE_GROUP, "mid");
+    const QUOTED_PASSIVE_PAST = buildShowVerbPattern(QUOTED_SHOW_PASSIVE_GROUP, "past");
+    const QUOTED_PASSIVE_RENYO = buildShowVerbPattern(QUOTED_SHOW_PASSIVE_GROUP, "renyo");
+    const QUOTED_PARTICLE_END = `(?:を${QUOTED_ACTIVE_END}|が${QUOTED_PASSIVE_END})`;
+    const QUOTED_PARTICLE_MID = `(?:を${QUOTED_ACTIVE_MID}|が${QUOTED_PASSIVE_MID})`;
+    const QUOTED_PARTICLE_PAST = `(?:を${QUOTED_ACTIVE_PAST}|が${QUOTED_PASSIVE_PAST})`;
+    const QUOTED_PARTICLE_RENYO = `(?:を${QUOTED_ACTIVE_RENYO}|が${QUOTED_PASSIVE_RENYO})`;
+
+    // 引用の名詞の後ろに付く、SHOW_VERBS 以外の能動動詞（配慮を求めた・焦りをにじませた・説明を受けた など）
+    const EXTRA_ACTIVE_END = "(?:求めた|求める|求めている|促した|促す|受けた|受ける|呈した|呈する|呈している|もらした|にじませた|あらわにした|強めた|募らせた|浮かべた|抱いた|投げかけた|ぶつけた|悩ませた|込めた|隠さなかった)";
+
+    // SPEECH_NOUNS でない名詞（利点・課題・事例・仕組み・案など）を「〜がある」に変える動詞（能動・受け身）
+    const NON_SPEECH_REPORT_TAIL = /^(?:を(?:(?:表明|明らかに|強調|説明|報告|指摘|紹介|提示|口に|披露|主張)(?:した|していた|している|する)|(?:述べ|伝え|挙げ|訴え|添え)(?:た|ていた|ている|る)|(?:示|話|明か|表)(?:した|していた|している|す)|語(?:った|っていた|っている|る))|が(?:示され|述べられ|表明され|伝えられ|語られ|明らかにされ|出され|挙げられ|聞かれ|表され|強調され|説明され|報告され|指摘され|紹介され|提示され)(?:た|ていた|ている|る))$/;
+    // 引用一般規則で受け入れる追加の受け身動詞（紹介された・指摘された・説明された 等）
+    const EXTRA_PASSIVE_END = "(?:指摘され|紹介され|説明され|報告され|強調され|提示され)(?:た|ていた|ている|る)";
+
+    // 裸の「と」や非 SPEECH_NOUNS のときに許可する基本の動詞パターン（広げない）
+    const BASE_QUOTED_TAIL_RE = new RegExp(`^(?:を(?:${SHOW_ACTIVE_END}|${SPEECH_VERB_END}|${EXTRA_ACTIVE_END})|が(?:${SHOW_PASSIVE_END}|${EXTRA_PASSIVE_END}))$`);
+    const BASE_MID_PERIOD_RE = new RegExp(`^(?:${SHOW_PARTICLE_MID}|${SHOW_PARTICLE_PAST}(?:うえで|上で))$`);
+    const BASE_MID_GA_RE = new RegExp(`^(?:${SHOW_PARTICLE_RENYO}つつも?|${SHOW_PARTICLE_END}(?:が|ものの|一方で?))$`);
+
+    // 必要性・重要性・可能性・課題の後ろに付く能動・受け身の表現
+    const ABSTRACT_END = `(?:${SHOW_PARTICLE_END}|(?:を|に)(?:指摘|強調|言及)(?:した|していた|している|する)|に触れ(?:た|ていた|ている|る)|が(?:(?:指摘|強調|報告|提示|紹介|言及)され|訴えられ)(?:た|ていた|ている|る))`;
+
     // 発言の動詞や IDIOMS の前に付く強め・繰り返し・様子の言葉
     const SPEECH_MODIFIER = "(?:改めて|再度|強く|重ねて|繰り返し|はっきり|口々に|淡々と|きっぱり|ぽつりと|ぶつぶつ|さらに|あわせて|また|同時に|一様に|そろって|[^。、をがはと]{1,6}[にで])*";
 
@@ -280,10 +403,45 @@
     // 「〜を確認した」「〜を聞いた」を「〜はどうか」に直してよい名詞の一覧
     const ASK_NOUNS = "見通し|状況|時期|方法|理由|内容|予定|対応|考え|見解|影響|費用|課題|方針|期間|期限|内訳|人数|件数|日程|範囲|条件|基準|対象|体制|規模|手順|進捗|場所|割合|効果|有無|可否|経緯|根拠|詳細|見込み|進み具合";
 
+    // 発言や気持ちを表す名詞の一覧（引用の一般規則・裸の「と」の判定・取り残し検出で共通に使う）
+    const SPEECH_NOUNS = [
+        "考え", "考え方", "認識", "見解", "見方", "見立て", "立場", "意向", "意思", "意図",
+        "趣旨", "旨", "思い", "願い", "気持ち", "心情", "心境", "本音", "胸の内", "意識",
+        "問題意識", "危機意識", "危機感", "焦り", "懸念", "危惧", "不安", "心配", "期待", "期待感",
+        "希望", "感想", "所感", "所見", "所信", "印象", "実感", "感触", "手応え", "評価",
+        "判断", "姿勢", "態度", "主張", "持論", "自説", "説明", "解説", "報告", "回答", "答え",
+        "答弁", "返答", "返事", "発言", "言葉", "話", "談話", "声明", "コメント", "弁",
+        "弁明", "釈明", "助言", "忠告", "アドバイス", "指摘", "意見", "異論", "反論", "異議",
+        "反対", "賛成", "賛同", "賛意", "同意", "要望", "要請", "要求", "注文", "依頼",
+        "お願い", "申し出", "申し入れ", "提案", "提言", "提起", "問題提起", "疑問", "質問", "問い",
+        "問い合わせ", "不満", "苦情", "批判", "苦言", "愚痴", "嘆き", "訴え", "声", "謝意",
+        "感謝", "謝罪", "お詫び", "陳謝", "反省", "後悔", "決意", "覚悟", "意欲", "意気込み",
+        "抱負", "自信", "確信", "自負", "理解", "納得", "難色", "戸惑い", "困惑", "驚き",
+        "喜び", "注意", "警告", "注意喚起", "呼びかけ", "知らせ", "連絡", "推測", "推察"
+    ];
+    const SPEECH_NOUNS_PAT = SPEECH_NOUNS.slice().sort((a, b) => b.length - a.length).join("|");
+    const SPEECH_NOUN_END_RE = new RegExp(`^(.*?)(${SPEECH_NOUNS_PAT})$`);
+    // 途中に動詞が入る「評価する声」「感じる人」などを名詞とみなさないための判定
+    const HAS_VERB_MODIFIER = /(?:する|[るうくすつぬぶむぐただ])$/;
+    const HAS_VERB_IN_NOUN = /(?:する|[るうくすつぬぶむぐただ])(?=[一-龥々ァ-ヶー])/;
+    // 「切なる願い」のように、動詞に見えるが名詞を飾るだけの言葉
+    const NOT_VERB_MODIFIER = /(?:切なる|更なる|さらなる|大いなる|確たる|確固たる)/;
+    function isSpeechNoun(noun) {
+        const m = SPEECH_NOUN_END_RE.exec(noun.replace(NOT_VERB_MODIFIER, ""));
+        if (!m) return false;
+        return !m[1] || !HAS_VERB_MODIFIER.test(m[1]);
+    }
+
     // 「〜との＋名詞」を分類するための名詞の一覧
     const THOUGHT_NOUNS = "認識|考え|見解|見方|立場|希望|意向";
     const REPORT_NOUNS = "報告|説明|回答|発言|話";
     const VOICE_NOUNS = "声|意見|指摘|要望|批判|懸念|不安|質問|提案|苦情|不満|訴え|問い|疑問|異論|反論";
+    // 引用の名詞のうち、そのまま残す名詞・語尾に「である」を付ける名詞・文脈で残す名詞
+    const KEEP_QUOTED_NOUNS = /^(?:結論|結果|決定|合意)$/;
+    const DEARU_QUOTED_NOUNS = /^(?:方針|見通し|見込み|予定|計画)$/;
+    const VOICE_WITH_OMOI_END = new RegExp(`(?:${VOICE_NOUNS}|思い)$`);
+    // そのまま残す進行中の「声・要望・思い」の終わり方（AI に回さないため）
+    const VOICE_KEPT_ONGOING = new RegExp(`(?:(?:${VOICE_NOUNS}|思い)が(?:出ている|上がっている|寄せられている)|(?:${VOICE_NOUNS})を出している)$`);
 
     // 声や指摘を残す目印（量や広がり・場）
     const VOICE_KEEP_CONTEXT = /(?:では、|の間で|多い|多く|相次い|一部の|複数|多数|根強い|広が(?:る|り|っ))/;
@@ -451,23 +609,63 @@
             (m, body, conj) => toPlain(body) + (conj === "ので" ? "ため" : conj === "し" ? "し" : "が") + "、"],
         // 「かと尋ねたのに対し、」「かとの質問に対し、」「との質問には、」を「か。」にする
         [/(?:かと(?:尋ねた|質問した|聞いた)のに対して?|か?(?:との|という)質問(?:に対して?|には?))、/g, "か。"],
-        // 「との考えを示したうえで、」を文の区切りにする
-        [/(?:との|という)(?:考え|認識|見方|見解|意見)を示した(?:うえで|上で)、/g, "。"],
-        // 「との考えを示しつつ・たが、」を「が、」（前が「か」なら「。」）にする
-        [/(か?)(?:との|という)(?:考え|認識|見方|見解|意見)を示し(?:つつも?|たが|たものの|た一方で?)、/g,
-            (m, ka) => ka ? "か。" : "が、"],
+        // 引用の「〜との名詞を示し、」「〜との名詞が示され、」「〜を示したうえで、」を文の区切りにする（SPEECH_NOUNS 以外は基本動詞のみ／残す）
+        [new RegExp(`(${PREDICATE_END})(との|という|と(?!${NOT_QUOTED_AFTER_TO}))([^。、をはがに]{1,10})((?:${QUOTED_PARTICLE_MID}|${QUOTED_PARTICLE_PAST}(?:うえで|上で)))、`, "g"),
+            (m, head, quote, noun, tail, offset, full) => {
+                if (NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head)) return m;
+                if (HAS_VERB_IN_NOUN.test(noun.replace(NOT_VERB_MODIFIER, ""))) return m;
+                if (KEEP_QUOTED_NOUNS.test(noun)) return m;
+                if (DEARU_QUOTED_NOUNS.test(noun) && quote !== "と") {
+                    return BASE_MID_PERIOD_RE.test(tail) ? `${head}${noun}である。` : m;
+                }
+                if (!isSpeechNoun(noun)) {
+                    if (quote === "と" && BASE_MID_PERIOD_RE.test(tail) && /^を(?!出|寄せ|見せ|添え|挙げ|表[しすさ])/.test(tail)) {
+                        return ADD_DEARU.test(head) ? `${head}である。` : `${head}。`;
+                    }
+                    return m;
+                }
+                if (quote === "と" && !BASE_MID_PERIOD_RE.test(tail)) return m;
+                if (VOICE_WITH_OMOI_END.test(noun) && /^が(?:あり|あって|あった|ある)/.test(tail) && (!/思い$/.test(noun) || hasVoiceKeepContext(full))) return m;
+                return ADD_DEARU.test(head) ? `${head}である。` : `${head}。`;
+            }],
+        // 引用の「〜との名詞が示されたが、」「〜を示しつつ、」を「が、」（前が「か」なら「。」、SPEECH_NOUNS 以外は残す）にする
+        [new RegExp(`(${PREDICATE_END})(との|という|と(?!${NOT_QUOTED_AFTER_TO}))([^。、をはがに]{1,10})((?:${QUOTED_PARTICLE_RENYO}つつも?|${QUOTED_PARTICLE_END}(?:が|ものの|一方で?)))、`, "g"),
+            (m, head, quote, noun, tail, offset, full) => {
+                if (NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head)) return m;
+                if (HAS_VERB_IN_NOUN.test(noun.replace(NOT_VERB_MODIFIER, ""))) return m;
+                if (KEEP_QUOTED_NOUNS.test(noun)) return m;
+                if (DEARU_QUOTED_NOUNS.test(noun) && quote !== "と") {
+                    return BASE_MID_GA_RE.test(tail) ? `${head}${noun}であるが、` : m;
+                }
+                if (!isSpeechNoun(noun)) {
+                    if (quote === "と" && BASE_MID_GA_RE.test(tail) && /^を(?!出|寄せ|見せ|添え|挙げ|表[しすさ])/.test(tail)) {
+                        if (head === "か") return "か。";
+                        return ADD_DEARU.test(head) ? `${head}であるが、` : `${head}が、`;
+                    }
+                    return m;
+                }
+                if (quote === "と" && !BASE_MID_GA_RE.test(tail)) return m;
+                if (VOICE_WITH_OMOI_END.test(noun) && /^が(?:あり|あって|あった|ある)/.test(tail) && (!/思い$/.test(noun) || hasVoiceKeepContext(full))) return m;
+                if (head === "か") return "か。";
+                return ADD_DEARU.test(head) ? `${head}であるが、` : `${head}が、`;
+            }],
+        // 文の途中の「〜との不便さを訴え、」などを文の区切りにする
+        [new RegExp(`(${PREDICATE_END})(?:との|という|と(?!${NOT_QUOTED_AFTER_TO}))[^。、をはがに]{1,8}さ(?:を訴え|が訴えられ)て?、`, "g"), midPeriodIfQuote],
+        // 「〜との旨を伝え、」「〜旨を伝え、」「〜旨の説明があり、」を文の区切り・逆接にする
+        [new RegExp(`(?:との|という)旨(?:の[^。、をはがに]{1,10})?(?:${QUOTED_PARTICLE_MID}|${QUOTED_PARTICLE_PAST}(?:うえで|上で))、`, "g"), "。"],
+        [new RegExp(`(?:との|という)旨(?:の[^。、をはがに]{1,10})?(?:${QUOTED_PARTICLE_RENYO}つつも?|${QUOTED_PARTICLE_END}(?:が|ものの|一方で?))、`, "g"), "が、"],
+        [new RegExp(`(${PREDICATE_END})旨(?:の[^。、をはがに]{1,10})?(?:${SHOW_PARTICLE_MID}|${SHOW_PARTICLE_PAST}(?:うえで|上で))、`, "g"), midPeriodIfQuote],
+        [new RegExp(`(${PREDICATE_END})旨(?:の[^。、をはがに]{1,10})?(?:${SHOW_PARTICLE_RENYO}つつも?|${SHOW_PARTICLE_END}(?:が|ものの|一方で?))、`, "g"), midGaIfQuote],
+        // 文の途中の「〜に謝意を示し、」「〜について謝罪の言葉を述べ、」を「感謝する。」「謝罪する。」にする
+        [new RegExp(`(?:に|への|に対する)(?:[^。、をはがにの]{1,6}[いな])?(?:謝意|感謝(?:の(?:意|言葉|気持ち|思い))?)${SHOW_PARTICLE_MID}、`, "g"), "に感謝する。"],
+        [new RegExp(`(について|に|への|に対する)?(?:[^。、をはがにの]{1,6}[いな])?(?:謝罪|お詫び|陳謝)(?:の(?:言葉|意|気持ち|思い))?${SHOW_PARTICLE_MID}、`, "g"),
+            (m, p) => (p === "について" ? "について" : p ? "に" : "") + "謝罪する。"],
         // 発言の引用の「とし、」「としたうえで、」「と述べた上で、」を文の区切りにする（名詞の後の「と」は変えない）
         [new RegExp(`(${PREDICATE_END})とし(?:、|た(?:うえで|上で)、)`, "g"), midPeriodIfQuote],
         [new RegExp(`(${PREDICATE_END})と${SPEECH_MODIFIER}${SPEECH_VERB_PAST}(?:うえで|上で)、`, "g"), midPeriodIfQuote],
         // 発言の引用の「としつつ、」「とする一方、」「と述べたが、」「と指摘しつつ、」を「が、」（前が「か」なら「。」）にする
         [new RegExp(`(${PREDICATE_END})と(?:しつつも?|する一方で?)、`, "g"), midGaIfQuote],
         [new RegExp(`(${PREDICATE_END})と${SPEECH_MODIFIER}(?:${SPEECH_VERB_RENYO}つつも?|${SPEECH_VERB_END}(?:が|ものの|一方で?))、`, "g"), midGaIfQuote],
-        // 「〜との考えを示し、」「〜という考えを示し、」を文の区切りにする
-        [/(?:との|という)(?:考え|認識|見解|見方|意見|立場|希望)を(?:示し|述べ)て?、/g, "。"],
-        // 「〜との見通しを示し、」「〜という見通しを示し、」を「〜見通しである。」にする
-        [/(?:との|という)(見通し|見込み|方針)を(?:示し|述べ|説明し)て?、/g, "$1である。"],
-        // 「〜と慎重な見方を示し、」のような表現を文の区切りにする（名詞の後の「と」は消さない）
-        [new RegExp(`(${PREDICATE_END})と(?!${NOT_QUOTED_AFTER_TO})[^。、はがを]{1,12}を(?:示し|見せ|述べ|語り)て?、`, "g"), midPeriodIfQuote],
         // 一覧の動詞による「〜と述べ、」「〜と説明し、」などを文の区切りにする（名詞の後の「と」は消さない）
         [new RegExp(`(べき|見込み|見通し|方針|予定|計画|必要|不要|可能|困難|妥当|適切|不十分|十分|時期尚早)と${SPEECH_MODIFIER}${SPEECH_VERB_MID}、`, "g"), "$1である。"],
         [new RegExp(`(${PREDICATE_END})と${SPEECH_MODIFIER}${SPEECH_VERB_MID}、`, "g"), midPeriodIfQuote],
@@ -490,9 +688,7 @@
         [/案を示し、/g, "案があり、"],
         // 「確認したところ、」を消す（文頭や読点の後なら空に、語句の直後なら読点にする）
         [/(^|、)確認したところ、/g, "$1"],
-        [/確認したところ、/g, "、"],
-        // 文の途中の「見込みと回答があり、」を「見込みである。」にする
-        [/見込みと回答があり、/g, "見込みである。"]
+        [/確認したところ、/g, "、"]
     ];
 
     // 文末が発言として直ったときだけ使う文の途中の直し方（「手を挙げ、」「名簿に触れ、」などの動作は守る）
@@ -502,16 +698,16 @@
 
     // 文末の直し方。1つの文に、上から最初に合ったものを1回だけ使う（特別なものを上に、一般のものを下に置く）
     const ENDING_RULES = [
-        // 「○○から、」「○○からは、」＋「〜との報告・回答だった」などを「○○によると、〜」にする（時期は「○○から、」、発言者符号は「○○：」）
-        [/^([^、]{1,12})から(は?)、(.*)(?:との|という)(?:報告|説明|回答|発言|話|連絡|助言)(?:(?:が|も)(?:あった|出た|出された|寄せられた)|を受けた|だった|だ|である)?$/,
+        // 「○○から、」「○○からは、」＋「〜との報告・回答・返事だった・をもらった」などを「○○によると、〜」にする（時期は「○○から、」、発言者符号は「○○：」）
+        [new RegExp(`^([^、]{1,12})から(は?)、(.*)(?:との|という)(?:報告|説明|回答|返事|返答|発言|話|連絡|助言)(?:${QUOTED_PARTICLE_END}|も(?:あった|出た|出された|寄せられた)|を受けた|だった|だ|である)?$`),
             (m, who, ha, body) => {
                 if (TIME_OR_ORDER.test(who)) return `${who}から${ha}、${body}`;
                 if (SPEAKER_CODE.test(who)) return `${who}：${body}`;
                 return `${who}によると、${body}`;
             }],
 
-        // 質問・確認の決まった形を「〜か」「〜はどうか」にする
-        [/、?(?:である)?という理解を(?:確認した|示した)$/, "という理解でよいか"],
+        // 質問・確認の決まった形を「〜か」「〜はどうか」にする（「という理解を示した」は下の一般規則で消す）
+        [/、?(?:である)?という理解を確認した$/, "という理解でよいか"],
         [/(見通し|予定|可能性|考え)があるか(?:を|について)?、?(?:改めて|再度)?(?:確認した|質問した|尋ねた|聞いた)$/, "$1はあるか"],
         [/か[？?]?(?:を|について|と)?、?(?:改めて|再度)?(?:確認した|質問した|尋ねた|聞いた|問うた|ただした|問いただした|打診した|確認する|質問する|尋ねる|確認したい|質問|確認)$/, "か"],
         // 「〜か（どうか）、質問があった・確認を求めた」などを「〜か」「〜かどうか」にする
@@ -525,93 +721,120 @@
         // 「〜について説明があった・報告があった」などを「〜について」にする
         [/について(?:説明|報告|紹介|発言|話)が(?:あった|出た)$/, "について"],
 
-        // 「〜と期待した」「〜と期待を寄せた」「〜への期待を示した」を「期待する」にする（名詞の後の「と」は消さない）
+        // 「〜と期待した」「〜と期待を寄せた」を「期待する」にする（名詞の後の「と」は消さない）
         [new RegExp(`(${PREDICATE_END})と期待(?:した|している)$`),
             (m, head, offset, full) => NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head) ? m : `${head}と期待する`],
         [new RegExp(`(${PREDICATE_END})との?期待を(?:示した|示す|述べた|述べる|伝えた|寄せた)$`),
             (m, head, offset, full) => NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head) ? m : `${head}と期待する`],
-        [/への期待を(?:示した|示す|述べた|述べる|伝えた|寄せた)$/, "を期待する"],
 
-        // 「〜と＋（1〜10字の名詞等）＋を＋発言の動詞」を消す（名詞の後の「と」は消さない）
-        [new RegExp(`(${PREDICATE_END})と(?!${NOT_QUOTED_AFTER_TO})[^。、をはがに]{1,10}を(?:${SPEECH_VERB_END}|求めた|求める|求めている|促した|促す|受けた|受ける|示した|示す|示している|見せた|見せる|見せている|出した|出す|漏らした|漏らす|もらした|口にした|にじませた|あらわにした|強めた|募らせた|浮かべた|抱いた|投げかけた|寄せた|ぶつけた|悩ませた|訴えた|込めた|隠さなかった)$`), keepIfNotQuote],
+        // 「〜との旨を伝えた」「〜という旨を伝えた」「〜旨を伝えた」「〜旨の説明があった」を消す
+        [new RegExp(`(?:との|という)旨(?:の[^。、をはがに]{1,10})?(?:${QUOTED_PARTICLE_END}|を受けた)$`), ""],
+        [new RegExp(`(${PREDICATE_END})旨(?:の[^。、をはがに]{1,10})?(?:${SHOW_PARTICLE_END}|を受けた)$`), keepIfNotQuote],
+
+        // 「〜との不便さを訴えた」「〜という大変さが訴えられた」などを「との・という」から後ろで消す
+        [new RegExp(`(${PREDICATE_END})(?:との|という|と(?!${NOT_QUOTED_AFTER_TO}))[^。、をはがに]{1,8}さ(?:を訴え|が訴えられ)(?:た|ていた|ている|る)$`), keepIfNotQuote],
+
+        // 引用の一般規則：SPEECH_NOUNS は消し（との・というでは拡張動詞も使い、文脈のある声・思いは残す）、それ以外の事実の名詞は「との・という」を残す
+        [new RegExp(`(${PREDICATE_END})(との|という|と(?!${NOT_QUOTED_AFTER_TO}))([^。、をはがに]{1,10})(を(?:${QUOTED_ACTIVE_END}|${SPEECH_VERB_END}|${EXTRA_ACTIVE_END})|が(?:${QUOTED_PASSIVE_END}|${EXTRA_PASSIVE_END}))$`),
+            (m, head, quote, noun, tail, offset, full) => {
+                if (NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head)) return m;
+                if (HAS_VERB_IN_NOUN.test(noun.replace(NOT_VERB_MODIFIER, ""))) return m;
+                if (KEEP_QUOTED_NOUNS.test(noun)) return m;
+                if (DEARU_QUOTED_NOUNS.test(noun)) {
+                    if (!BASE_QUOTED_TAIL_RE.test(tail)) return m;
+                    return quote === "と" ? head : `${head}${noun}である`;
+                }
+                if (!isSpeechNoun(noun)) {
+                    if (quote === "と") {
+                        return BASE_QUOTED_TAIL_RE.test(tail) && /^を(?!出|寄せ|見せ|添え|挙げ|表[しすさ])/.test(tail) ? head : m;
+                    }
+                    if (NON_SPEECH_REPORT_TAIL.test(tail)) return `${head}${quote}${noun}がある`;
+                    return m;
+                }
+                if (quote === "と" && !BASE_QUOTED_TAIL_RE.test(tail)) return m;
+                if (VOICE_WITH_OMOI_END.test(noun)) {
+                    if (/^(?:が(?:ある|出ている|上がっている|寄せられている)|を出している)$/.test(tail)) return m;
+                    if (hasVoiceKeepContext(full) || (quote !== "と" && tail === "を受けた")) return `${head}${quote}${noun}がある`;
+                    return head;
+                }
+                return head;
+            }],
+
         // 「〜と渋い顔をした」「〜と苦い表情を見せた・浮かべた」などを消す（名詞の後の「と」は消さない）
         [new RegExp(`(${PREDICATE_END})と(?!${NOT_QUOTED_AFTER_TO})[^。、をはがに]{0,10}(?:顔|表情)を(?:した|見せた|浮かべた)$`), keepIfNotQuote],
-        // 「〜という考え・認識・見方・意見を示した」を消す
-        [new RegExp(`(${PREDICATE_END})(?:との?|と)?いう(?:考え|認識|見方|意見)を(?:示した|示す|示している|述べた|述べる|伝えた|表明した)$`), keepIfNotQuote],
-        // 「〜と説明を受けた」「〜と連絡を受けた」などを消す（名詞の後の「と」は消さない）
-        [new RegExp(`(${PREDICATE_END})と(?:説明|報告|指摘|要望|依頼|質問|提案|連絡)を受けた$`), keepIfNotQuote],
 
-        // 賛成・懸念・意向・可能性・前向き・必要性・重要性・問題視などの決まった言い回し
-        [/に(?:賛意を示した|賛意を示す|賛同した|賛同を示した|賛成した)$/, "に賛成である"],
-        [/懸念を(?:示した|示す|説明した|述べた|伝えた|表明した|指摘した)$/, "懸念がある"],
-        [/(?:との|という)意向を(?:示した|示す|示している|述べた|伝えた|表明した)$/, ""],
-        [/([るうくすつぬぶむぐの]|たい)意向を(?:示した|示す|示している|述べた|伝えた|表明した)$/, "$1意向である"],
-        [/可能性(?:に言及した|を指摘した|を示した|に触れた)$/, "可能性がある"],
-        // 「〜な姿勢・考え・見方・立場・態度を示した・見せた」を「〜である」にする
-        [/な(?:姿勢|考え|見方|立場|態度)を(?:示した|示す|示している|見せた|見せる|見せている)$/, "である"],
-        [/の必要性を(?:示した|示す|述べた|指摘した|強調した|訴えた|説明した)$/, "が必要である"],
-        [/の重要性を(?:示した|示す|述べた|指摘した|強調した|訴えた|説明した)$/, "が重要である"],
-        [/点を(?:問題視した|課題とした|課題に挙げた)$/, "点が問題である"],
-        // 「〜を問題視した・課題視した」「〜ことを問題視した」を「が問題である」にする
+        // 「〜との予想が出た」「〜という予測があった」を消す
+        [/(?:との|という)(?:予想|予測)が(?:出た|あった)$/, ""],
+
+        // 引用でない態度・感情の名詞（能動も受け身も同じ結果にする）
+        [new RegExp(`(?:に|への|に対する)(?:[^。、をはがにの]{1,6}[いな])?(?:謝意|感謝(?:の(?:意|言葉|気持ち|思い))?)${SHOW_PARTICLE_END}$`), "に感謝する"],
+        [new RegExp(`(について|に|への|に対する)?(?:[^。、をはがにの]{1,6}[いな])?(?:謝罪|お詫び|陳謝)(?:の(?:言葉|意|気持ち|思い))?${SHOW_PARTICLE_END}$`),
+            (m, p) => (p === "について" ? "について" : p ? "に" : "") + "謝罪する"],
+        [new RegExp(`(?:に|への|に対する)(?:[^。、をはがにの]{1,6}[いな])?(?:期待|期待感)${SHOW_PARTICLE_END}$`), "に期待する"],
+        [new RegExp(`(?:に|への|に対する)(?:[^。、をはがにの]{1,6}[いな])?(懸念|不安|危機感|疑問|不満|異論|理解)${SHOW_PARTICLE_LEFTOVER}$`), "に$1がある"],
+        [new RegExp(`懸念(?:${SHOW_PARTICLE_LEFTOVER}|を指摘(?:した|する|している)|が指摘され(?:た|ていた|ている|る))$`), "懸念がある"],
+        [new RegExp(`(?:に|への|に対する)(?:[^。、をはがにの]{1,6}[いな])?難色${SHOW_PARTICLE_END}$`), "に消極的である"],
+        [new RegExp(`(?:に|への|に対する)(?:[^。、をはがにの]{1,6}[いな])?反対(?:の(?:立場|意|意見|姿勢|気持ち))?${SHOW_PARTICLE_END}$`), "に反対である"],
+        [new RegExp(`(?:に|への|に対する)(?:[^。、をはがにの]{1,6}[いな])?(?:賛意|賛成(?:の(?:立場|意|意見|姿勢|気持ち))?|賛同(?:の(?:意|立場|姿勢|気持ち))?)${SHOW_PARTICLE_END}$`), "に賛成である"],
+        [/に(?:賛同した|賛成した)$/, "に賛成である"],
+        [new RegExp(`(?:に|への|に対する)(?:[^。、をはがにの]{1,6}[いな])?意欲${SHOW_PARTICLE_END}$`), "に意欲的である"],
+
+        // 「〜な姿勢・考え・見方・立場・態度を示した・が示された・を見せた」を「〜である」にする
+        [new RegExp(`な(?:姿勢|考え|見方|立場|態度)${SHOW_PARTICLE_END}$`), "である"],
+
+        // 「問題視・課題視」「が課題として挙げられた・を課題に挙げた」「必要性・重要性・可能性・課題」の言い回し
+        [/点を(?:問題視した|課題とした)$/, "点が問題である"],
+        [/(?:が課題(?:として|に)(?:挙げられ|示され|指摘され)(?:た|ていた|ている|る)|を課題(?:として|に)(?:挙げ(?:た|ていた|ている|る)|(?:示|指摘)(?:した|していた|している|する|す)))$/, "が課題である"],
         [/を(?:問題視|課題視)(?:した|する|している)$/, "が問題である"],
+        [new RegExp(`([るうくすつぬぶむぐ])必要性${ABSTRACT_END}$`), "$1必要がある"],
+        [new RegExp(`の必要性${ABSTRACT_END}$`), "が必要である"],
+        [new RegExp(`の重要性${ABSTRACT_END}$`), "が重要である"],
+        [new RegExp(`([るうくすつぬぶむぐ])重要性${ABSTRACT_END}$`), "$1ことが重要である"],
+        [new RegExp(`可能性${ABSTRACT_END}$`), "可能性がある"],
+        [new RegExp(`課題${ABSTRACT_END}$`), "課題がある"],
 
         // 「〜の状況を説明した」などの状況・実情の言い回しを消す
         [/^(.*(?:いる|ある|ない))(現場|地域|学校|自治体|施設|家庭)の(?:状況|現状|実情|実態)を(?:説明|共有|紹介|報告)(?:した|する)?$/, "$2では、$1"],
         [/(いる|ある|ない|た)(?:状況|現状|実情|実態)を(?:説明|共有|紹介|報告)(?:した|する)?$/, "$1"],
 
-        // 「〜のではないかとの疑問を呈した」を「〜のではないか」にする
-        [/のではないかと(?:の|いう)?疑問を(?:呈した|示した|述べた)$/, "のではないか"],
-
-        // 「(る・た・い・の)案を示した・出した・説明した」を「案がある」にする
+        // 「(る・た・い・の)案を示した・出した・説明した・が出た・が示された」を「案がある」にする
         [/([るたいの])案を(?:示した|示す|出した|出す|説明した|説明する)$/, "$1案がある"],
         [/([るたいの])案が(?:出た|出された|示された|あった)$/, "$1案がある"],
 
-        // 見通し・見込み・方針・予定・計画・考えを「〜である」にする（直前が「る・た・い・ない・との・という」のときだけ）
-        [/(?:との|という)(見通し|見込み|方針|予定|計画)を(?:改めて確認した|確認した|示した|示す|述べた|説明した|伝えた|明らかにした|報告した)$/, "$1である"],
-        [/([るうくすつぬぶむぐたい])(見通し|見込み|方針|予定|計画)を(?:改めて確認した|確認した|示した|示す|述べた|説明した|伝えた|明らかにした|報告した)$/, "$1$2である"],
-        [/([るうくすつぬぶむぐ]|ない)考えを(?:示した|示す|述べた|伝えた|明らかにした)$/, "$1考えである"],
+        // 動詞等の後ろの「考え・考え方・意向・方針・方向性・姿勢・決意・見通し・見込み・予定・計画」を「〜である」にする
+        [/(?:との|という)(見通し|見込み|方針|予定|計画)を(?:改めて)?確認(?:した|する|している)$/, "$1である"],
+        [new RegExp(`([るうくすつぬぶむぐいた])(考え方|考え|意向|方針|方向性|姿勢|決意|見通し|見込み|予定|計画)(?:${SHOW_PARTICLE_END}|を(?:改めて)?確認(?:した|する|している))$`), "$1$2である"],
+        [new RegExp(`の意向${SHOW_PARTICLE_END}$`), "の意向である"],
 
         // 「〜ことを伝えた・確認した・明らかにした・認めた」などを消す
         [/ことを(?:確認した|指摘した|説明した|報告した|紹介した|伝えた|明らかにした|明かした|認めた|強調した|訴えた|付け加えた|補足した)$/, ""],
 
-        // 「〜よう指示した・依頼があった・念を押した・注意した・促した」などを「〜よう求める」にする
-        [new RegExp(`よう${SPEECH_MODIFIER}(?:(?:指示|依頼|要請|要望|念押し)(?:した|する|があった|が出た|を受けた)|念を押した|くぎを刺した|釘を刺した|注意した|促した|求めた)$`), "よう求める"],
+        // 「〜よう指示した・依頼があった・念を押した・求められた」などを「〜よう求める」にする
+        [new RegExp(`よう${SPEECH_MODIFIER}(?:(?:指示|依頼|要請|要望|念押し)(?:した|する|があった|が出た|を受けた)|念を押した|くぎを刺した|釘を刺した|注意した|促した|求めた|(?:求められ|要望され)(?:た|ていた|ている|る))$`), "よう求める"],
 
         // 「〜とのこと」「〜ということだ」などを消す
         [/(?:との|という)こと(?:だった|だ|である)?$/, ""],
 
-        // 「〜との・という推測・予想・予測・見立てが出た・あった」を消す
-        [/(?:との|という)(?:推測|予想|予測|見立て)が(?:出た|あった)$/, ""],
-
-        // 考えの名詞（認識・考え・見解・見方・立場・希望・意向）が付く「〜との・という＋名詞」を消す
-        [new RegExp(`(?:との|という)(?:${THOUGHT_NOUNS})(?:を(?:示した|示す|示している|述べた|述べる|述べている|伝えた|伝える|表明した|表明する|明らかにした|共有した|共有する|確認した|確認する)|で一致した|(?:が|も)(?:あった|出た|出された|寄せられた)|だった|だ|である)?$`), ""],
-
-        // 報告の名詞（報告・説明・回答・発言・話・連絡・助言）が付く「〜との・という＋名詞」を消す（量がある文と名詞の後の「と」は残る）
-        [new RegExp(`(?:との|という)(?:${REPORT_NOUNS}|連絡|助言)(?:(?:が|も)(?:あった|ある|出た|出ている|出された|寄せられた|寄せられている)|を(?:受けた|した|述べた|伝えた|行った)|だった|だ|である)?$`), ""],
-        [new RegExp(`(${PREDICATE_END})と(?:報告|説明|回答|発言)(?:が(?:あった|出た|出された|寄せられた))?$`), keepIfNotQuote],
+        // 考え・報告の名詞のうち、SHOW_VERBS 以外（確認した・で一致した・だった・体言止めなど）を消す
+        [new RegExp(`(?:との|という)(?:${THOUGHT_NOUNS})(?:を確認(?:した|する|している)|で一致した|も(?:あった|出た|出された|寄せられた)|だった|だ|である)?$`), ""],
+        [new RegExp(`(?:との|という)(?:${REPORT_NOUNS}|連絡|助言)(?:も(?:あった|出た|出された|寄せられた)|をした|を行った|だった|だ|である)?$`), ""],
+        [new RegExp(`(${PREDICATE_END})と(?:報告|説明|回答|発言)$`), keepIfNotQuote],
 
         // 声の名詞：量・外からの指摘・並べる「〜も」は残して文末を整える
         [new RegExp(`(${VOICE_NOUNS})が(?:多く|相次いで)(?:出た|上がった|あった|出された|寄せられた)$`), "$1が多い"],
-        [new RegExp(`((?:との|という|[るむすの])(?:${VOICE_NOUNS}))を受けた$`), "$1がある"],
+        [new RegExp(`((?:[るむすの])(?:${VOICE_NOUNS}))を受けた$`), "$1がある"],
         [new RegExp(`(${VOICE_NOUNS})も(?:あった|出た|上がった|出された|寄せられた)$`), "$1もある"],
 
-        // 声の名詞（との・という付き・引用の「と」付き）：だれの声か・量があれば残して「がある」、なければ消す
-        [new RegExp(`(?:との|という)(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた)$`),
-            (m, noun, offset, full) => hasVoiceKeepContext(full) ? m.replace(/が(?:あった|出た|上がった|出された|寄せられた)$/, "がある") : ""],
+        // 声の名詞（との・という付きで「だった・だ・である」や体言止め）：だれの声か・量があれば「がある」、なければ消す
         [new RegExp(`(?:との|という)(${VOICE_NOUNS})(?:だった|だ|である)?$`),
             (m, noun, offset, full) => hasVoiceKeepContext(full) ? m.replace(/(?:だった|だ|である)?$/, "がある") : ""],
-        [new RegExp(`(${PREDICATE_END})と(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた)$`),
-            (m, head, noun, offset, full) => {
-                if (NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head)) return m;
-                return hasVoiceKeepContext(full) ? `${head}と${noun}がある` : head;
-            }],
 
         // 声の名詞（との無し・動詞の後ろ）：だれの声か・量があれば残し、なければ動詞まで残す
         [new RegExp(`([をにと][^。、]{1,10}[るむす])(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた)$`),
             (m, head, noun, offset, full) => hasVoiceKeepContext(full) ? `${head}${noun}がある` : head],
 
         // 声の名詞（との無し・その他）：迷う形は残して「がある」にそろえる
-        [new RegExp(`(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた)$`), "$1がある"],
+        [new RegExp(`(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた|聞かれた|聞かれている)$`), "$1がある"],
 
         // 「〜と報告された」「〜とした」「〜と確認した」を消す（名詞の後の「と」は消さない）
         [new RegExp(`(${PREDICATE_END})と(?:報告|説明|指摘|発表|回答)された$`), keepIfNotQuote],
@@ -634,6 +857,15 @@
         // 「〜という」を消す
         [/(い|だ|る|た|か)という$/, "$1"],
 
+        // 受け身の一般規則（事実を表す「確認された・発表された・施行された・発行された・贈られた」などは変えない）
+        [/が(?:指摘|報告|提示|紹介)され(?:た|ていた|ている|る)$/, "がある"],
+        [/に言及され(?:た|ていた|ている|る)$/, "がある"],
+        [/が(?:説明|共有)され(?:た|ていた|ている|る)$/, "について"],
+        [/が提案され(?:た|ていた|ている|る)$/, "を提案する"],
+        [/が(?:求められ|要望され)(?:た|ていた|ている|る)$/, "を求める"],
+        [/が強調され(?:た|ていた|ている|る)$/, "が重要である"],
+        [/が質問され(?:た|ていた|ている|る)$/, "はどうか"],
+
         // 「〜よう求めた」「協力を促した」を「〜求める」にする
         [/(を|よう)求めた$/, "$1求める"],
         [/(協力|参加|注意)を(?:呼びかけた|促した)$/, "$1を求める"],
@@ -654,10 +886,32 @@
         [/を評価した$/, "を評価する"]
     ];
 
+    // 直したあとも文末に残っていれば AI に回す名詞（SPEECH_NOUNS と同じ一覧を使う）
+    const LEFTOVER_NOUNS = SPEECH_NOUNS_PAT;
+    const LEFTOVER_SHOW_NOUN = new RegExp(`([^。、をはがに]{0,10}(?:${LEFTOVER_NOUNS}))(を${SHOW_ACTIVE_END}|が${SHOW_PASSIVE_LEFTOVER})$`);
+    const LEFTOVER_TO_SPEECH = new RegExp(`(${PREDICATE_END})と(?!${NOT_QUOTED_AFTER_TO})[^。、]{0,16}(?:述べ(?:られ)?|語(?:っ|られ)|話(?:し|され)|言(?:っ|われ))(?:てい)?た$`);
+    // 引用（との・という）＋SPEECH_NOUNS＋（を・が）の後ろが一覧にない動詞で終わる文を AI に回す（状態・量・受信等は除く）
+    const QUOTED_SPEECH_NOUN_UNKNOWN = /^.*(?:との|という)([^。、をはがに]{1,10})(?:を|が)([^。、]+)$/;
+    const QUOTED_SPEECH_NOUN_KEEP_END = /(?:[てで]い(?:る|た)|ある|ない|なかった|多い|多かった|少ない|根強い|大きい|強い|相次いだ|相次ぐ|広がる|広がった|絶えない|後を絶たない|分かれた|集めた|待つ|踏まえた|受け止めた|聞いた|届いた|掲示した|配った|込められている)$/;
+
     // これが残っている文は、AIに直してもらう（引用が付かない普通の動作は対象にしない）
     const LEFTOVER = new RegExp(
         `(?:(?:との|という)(?:${REPORT_NOUNS}|連絡|助言)(?:があった|が出た|が出された|が寄せられた|を受けた)?|${PREDICATE_END}と(?:報告|説明|回答|発言)(?:があった|が出た|が出された|が寄せられた|を受けた)?|(?:との|という)(?:${VOICE_NOUNS})(?:があった|が出た|が上がった|が出された|が寄せられた|を受けた)|ました|ません|ます|です)$`
     );
+
+    // 文末に発言表現や丁寧語が残っているかを調べる
+    function hasLeftover(s) {
+        if (LEFTOVER.test(s)) return true;
+        const mNoun = LEFTOVER_SHOW_NOUN.exec(s);
+        // 「寄付の申し出があった」のように引用が付かない「があった」は事実なので知らせない
+        const factual = /があった$/.test(s) && !/(?:との|という|[いだるたか」]と)[^。、]*があった$/.test(s);
+        if (mNoun && !factual && !VOICE_KEPT_ONGOING.test(s) && isSpeechNoun(mNoun[1])) return true;
+        const mUnknown = QUOTED_SPEECH_NOUN_UNKNOWN.exec(s);
+        if (mUnknown && !HAS_VERB_IN_NOUN.test(mUnknown[1].replace(NOT_VERB_MODIFIER, "")) && isSpeechNoun(mUnknown[1]) && !QUOTED_SPEECH_NOUN_KEEP_END.test(mUnknown[2])) return true;
+        const m = LEFTOVER_TO_SPEECH.exec(s);
+        if (m && !NOT_QUOTE_BEFORE_TO.test(s.slice(0, m.index) + m[1])) return true;
+        return false;
+    }
 
     // 「〜と＋1〜14字＋た」で一覧にない言い回しを AI に任せる（助詞や「も」、「る」で終わる条件文、判断・予想などは除く）
     const REPORTED = new RegExp(`(のでは|べきだ?|[たかるいだうくむ])と(?!${NOT_QUOTED_AFTER_TO})[^。、をがはにてでも]{0,13}た$`);
@@ -727,13 +981,13 @@
             const codeSpeaker = SPEAKER_CODE_PREFIX.exec(sentences[0]);
             if (codeSpeaker) {
                 const rest = sentences[0].slice(codeSpeaker[0].length);
-                if (!LEFTOVER.test(rest)) sentences[0] = `${codeSpeaker[1]}：${rest}`;
+                if (!hasLeftover(rest)) sentences[0] = `${codeSpeaker[1]}：${rest}`;
             } else {
                 const speaker = SPEAKER.exec(sentences[0]);
                 if (speaker) {
                     const rest = sentences[0].slice(speaker[0].length);
                     if (/(?:か|ほしい|たい)$/.test(rest)) sentences[0] = `${rest}（${speaker[1]}）`;
-                    else if (!/(?:期待する|賛成である|求める|意向である|評価する|提案する|合意した|決定した|決めた|申し合わせた)$/.test(rest) && !LEFTOVER.test(rest)) sentences[0] = `${speaker[1]}によると、${rest}`;
+                    else if (!/(?:期待する|賛成である|求める|意向である|評価する|提案する|合意した|決定した|決めた|申し合わせた)$/.test(rest) && !hasLeftover(rest)) sentences[0] = `${speaker[1]}によると、${rest}`;
                 }
             }
         }
@@ -743,7 +997,7 @@
     function needsAi(text) {
         return text.split("。").map(s => s.replace(/（[^（）]*）$/, "")).some(s => {
             if (!s || isFutureAction(s)) return false;
-            if (LEFTOVER.test(s)) return true;
+            if (hasLeftover(s)) return true;
             if (KEEP.test(s) || NOT_REPORTED_END.test(s)) return false;
             const m = REPORTED.exec(s) || REPORTED_WITH_PARTICLE.exec(s);
             if (!m) return false;
