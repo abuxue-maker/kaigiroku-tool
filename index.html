@@ -147,7 +147,7 @@
 
 <script>
     // ===== 調整するときは、ここだけを直す =====
-    const TOOL_VERSION = "2026-12-30d";
+    const TOOL_VERSION = "2026-12-30e";
 
     const OUTPUT_FORMAT = [
         "日　付：{日付}",
@@ -502,9 +502,13 @@
 
     // 文末の直し方。1つの文に、上から最初に合ったものを1回だけ使う（特別なものを上に、一般のものを下に置く）
     const ENDING_RULES = [
-        // 「○○から、」「○○からは、」＋「〜との報告・回答だった」などを「○○によると、〜」にする（○○が時期や順序のときは「○○から、」を残す）
+        // 「○○から、」「○○からは、」＋「〜との報告・回答だった」などを「○○によると、〜」にする（時期は「○○から、」、発言者符号は「○○：」）
         [/^([^、]{1,12})から(は?)、(.*)(?:との|という)(?:報告|説明|回答|発言|話|連絡|助言)(?:(?:が|も)(?:あった|出た|出された|寄せられた)|を受けた|だった|だ|である)?$/,
-            (m, who, ha, body) => TIME_OR_ORDER.test(who) ? `${who}から${ha}、${body}` : `${who}によると、${body}`],
+            (m, who, ha, body) => {
+                if (TIME_OR_ORDER.test(who)) return `${who}から${ha}、${body}`;
+                if (SPEAKER_CODE.test(who)) return `${who}：${body}`;
+                return `${who}によると、${body}`;
+            }],
 
         // 質問・確認の決まった形を「〜か」「〜はどうか」にする
         [/、?(?:である)?という理解を(?:確認した|示した)$/, "という理解でよいか"],
@@ -666,7 +670,16 @@
     const HOMEWORK_HEADING = /ToDo|TODO|To Do|タスク|宿題|次のアクション|アクションアイテム|ネクストアクション/i;
     const HOMEWORK_SENTENCE = /(?:までに.*|(?:氏|さん|側|担当|課|部|委員|発言者\d+)[がは].*)(?:ことになった|こととなった|こととした)$/;
 
-    const SPEAKER = /^([^、。はがをに]{1,12}(?:氏|さん|委員|議員|課長|部長|係長|室長|会長|校長|教頭|園長|館長|所長|局長|支店長|店長|理事長|理事|議長|町長|市長|村長|知事|代表|主任|主査|教諭|先生)|発言者\d+)は、?/;
+    // 発言者の役職一覧と、文頭・見出しの発言者判定
+    const SPEAKER_TITLES = "氏|さん|委員|議員|課長|部長|係長|室長|会長|校長|教頭|園長|館長|所長|局長|支店長|店長|理事長|理事|議長|町長|市長|村長|知事|代表|主任|主査|教諭|先生";
+    const SPEAKER = new RegExp(`^([^、。はがをに]{1,12}(?:${SPEAKER_TITLES}))は、?`);
+    const SPEAKER_CODE = /^(?:発言者|話者|話し手|スピーカー|Speaker)\s*[0-9０-９A-Za-zＡ-Ｚａ-ｚ]+$/i;
+    const SPEAKER_CODE_PREFIX = /^((?:発言者|話者|話し手|スピーカー|Speaker)\s*[0-9０-９A-Za-zＡ-Ｚａ-ｚ]+)は、?/i;
+    const HEADING_META = "(?:\\s*(?:[（(][^）()]{1,15}[）)]|\\d{1,2}:\\d{2}(?::\\d{2})?))*";
+    const SPEAKER_CODE_HEADING = new RegExp(`^(?:発言者|話者|話し手|スピーカー|Speaker)\\s*[0-9０-９A-Za-zＡ-Ｚａ-ｚ]+${HEADING_META}$`, "i");
+    const SPEAKER_BRACKET_HEADING = new RegExp(`^【[^】]{1,28}】${HEADING_META}$`);
+    const SPEAKER_NAME_HEADING = new RegExp(`^[^、。はがをにへでとも・\\s]{1,12}(?:${SPEAKER_TITLES})${HEADING_META}$`);
+    const SPEAKER_SECTION_TITLE = /(?:発言者別|話者別)/;
 
     const AI_INTRO = "あなたは打合せ記録を直す担当者です。下の【直す文】は、発言を第三者の目線でまとめた文です。発言した人が話している文に直してください。";
     const AI_CONDITIONS = [
@@ -697,7 +710,7 @@
     }
 
     function rewriteItem(source) {
-        const original = source.trim().replace(/。$/, "");
+        const original = source.replace(/\*\*/g, "").trim().replace(/。$/, "");
         let text = original;
         for (const [pattern, replacement] of MIDDLE_RULES) text = text.replace(pattern, replacement);
         const sentences = text.split("。").map(s => s.trim()).filter(Boolean).map(s => {
@@ -709,11 +722,20 @@
             if (out !== s) out = out.replace(ADD_DEARU, "$&である");
             return out;
         });
-        const speaker = SPEAKER.exec(sentences[0] || "");
-        if (speaker && sentences[0] !== original.split("。")[0]) {
-            const rest = sentences[0].slice(speaker[0].length);
-            if (/(?:か|ほしい|たい)$/.test(rest)) sentences[0] = `${rest}（${speaker[1]}）`;
-            else if (!/(?:期待する|賛成である|求める|意向である|評価する|提案する|合意した|決定した|決めた|申し合わせた)$/.test(rest) && !LEFTOVER.test(rest)) sentences[0] = `${speaker[1]}によると、${rest}`;
+        const firstOriginal = original.split("。")[0];
+        if (sentences[0] && sentences[0] !== firstOriginal) {
+            const codeSpeaker = SPEAKER_CODE_PREFIX.exec(sentences[0]);
+            if (codeSpeaker) {
+                const rest = sentences[0].slice(codeSpeaker[0].length);
+                if (!LEFTOVER.test(rest)) sentences[0] = `${codeSpeaker[1]}：${rest}`;
+            } else {
+                const speaker = SPEAKER.exec(sentences[0]);
+                if (speaker) {
+                    const rest = sentences[0].slice(speaker[0].length);
+                    if (/(?:か|ほしい|たい)$/.test(rest)) sentences[0] = `${rest}（${speaker[1]}）`;
+                    else if (!/(?:期待する|賛成である|求める|意向である|評価する|提案する|合意した|決定した|決めた|申し合わせた)$/.test(rest) && !LEFTOVER.test(rest)) sentences[0] = `${speaker[1]}によると、${rest}`;
+                }
+            }
         }
         return sentences.join("。") + "。";
     }
@@ -729,36 +751,176 @@
         });
     }
 
+    function isSpeakerHeadingLabel(label) {
+        if (!label || label.length > 30) return false;
+        if (HOMEWORK_HEADING.test(label) || SPEAKER_SECTION_TITLE.test(label)) return false;
+        return SPEAKER_CODE_HEADING.test(label)
+            || SPEAKER_BRACKET_HEADING.test(label)
+            || SPEAKER_NAME_HEADING.test(label);
+    }
+
     function parseSource(text) {
         const bullet = /^\s*(?:[・•]\s*|[-*]\s+|\d+[.)]\s+)/;
         const lines = cleanSourceText(text).split("\n").map(l => l.trim()).filter(Boolean);
-        const hasBullets = lines.some(l => bullet.test(l));
         const items = [];
-        const skipped = [];
+        const dropped = [];
         let homeworkSection = false;
+        let homeworkLevel = 0;
+        let homeworkOwner = "";
+        let hasSpeaker = false;
+        let speakerSectionLevel = 0;
+        let speakerLevel = 0;
+        let groupId = 0;
+        let currentHeadings = [];
+        let groupHasItem = false;
+
+        function flushEmptyGroup() {
+            if (currentHeadings.length > 0 && !groupHasItem) {
+                items.push({
+                    source: "",
+                    group: groupId,
+                    headings: currentHeadings.slice(),
+                    headingOnly: true,
+                    homework: false,
+                    homeworkText: "",
+                    speech: true,
+                    text: "",
+                    ai: false,
+                    voice: false,
+                    warning: ""
+                });
+            }
+        }
+
         for (const line of lines) {
-            if (hasBullets ? !bullet.test(line) : !/。$/.test(line)) {
-                homeworkSection = HOMEWORK_HEADING.test(line) && line.length <= 30;
-                if (/。$/.test(line)) skipped.push(line);
+            const hashMatch = /^(#{1,6})\s*(.*)$/.exec(line);
+            const hashLevel = hashMatch ? hashMatch[1].length : 0;
+            const isBullet = !hashLevel && bullet.test(line);
+            const content = hashLevel
+                ? hashMatch[2].trim()
+                : (isBullet ? line.replace(bullet, "").trim() : line);
+            if (!content) continue;
+
+            const label = content.replace(/\*\*/g, "").trim().replace(/[：:]+$/, "").trim();
+            const isShortNonSentence = !/。$/.test(content) && label.length > 0 && label.length <= 30;
+
+            // 見出し行かどうかの判定（発言者見出しの後は、「#」のない短い通常行は発言として扱う）
+            const explicitSpeaker = isShortNonSentence && isSpeakerHeadingLabel(label);
+            const inSpeakerSection = isShortNonSentence && hashLevel > 0 && speakerSectionLevel > 0
+                && hashLevel > speakerSectionLevel
+                && !HOMEWORK_HEADING.test(label) && !SPEAKER_SECTION_TITLE.test(label)
+                && (speakerLevel === 0 || hashLevel === speakerLevel);
+            const isHeading = isShortNonSentence && (
+                hashLevel > 0
+                || (!isBullet && (explicitSpeaker || HOMEWORK_HEADING.test(label) || SPEAKER_SECTION_TITLE.test(label) || !hasSpeaker))
+                || (isBullet && !homeworkSection && explicitSpeaker)
+            );
+
+            if (isHeading) {
+                if (hashLevel > 0 && speakerSectionLevel > 0 && hashLevel <= speakerSectionLevel) {
+                    speakerSectionLevel = 0;
+                }
+                if (HOMEWORK_HEADING.test(label)) {
+                    flushEmptyGroup();
+                    currentHeadings = [];
+                    groupHasItem = false;
+                    homeworkSection = true;
+                    homeworkLevel = hashLevel;
+                    homeworkOwner = "";
+                    dropped.push(label);
+                    continue;
+                }
+                if (SPEAKER_SECTION_TITLE.test(label)) {
+                    flushEmptyGroup();
+                    currentHeadings = [];
+                    groupHasItem = false;
+                    homeworkSection = false;
+                    homeworkLevel = 0;
+                    homeworkOwner = "";
+                    if (hashLevel > 0) speakerSectionLevel = hashLevel;
+                    dropped.push(label);
+                    continue;
+                }
+                if (homeworkSection) {
+                    const isDeeperHomeworkSub = hashLevel > 0 && homeworkLevel > 0 && hashLevel > homeworkLevel;
+                    const isPlainHomeworkOwner = hashLevel === 0 && SPEAKER_NAME_HEADING.test(label);
+                    if (isDeeperHomeworkSub || isPlainHomeworkOwner) {
+                        homeworkOwner = label;
+                        continue;
+                    }
+                    homeworkSection = false;
+                    homeworkLevel = 0;
+                    homeworkOwner = "";
+                }
+                if (explicitSpeaker || inSpeakerSection) {
+                    flushEmptyGroup();
+                    hasSpeaker = true;
+                    if (hashLevel > 0 && speakerLevel === 0) speakerLevel = hashLevel;
+                    groupId++;
+                    currentHeadings = [label];
+                    groupHasItem = false;
+                    continue;
+                }
+                if (hasSpeaker) {
+                    if (hashLevel > 0 && speakerLevel > 0 && hashLevel > speakerLevel && currentHeadings.length > 0) {
+                        currentHeadings = [currentHeadings[0], label];
+                    } else {
+                        flushEmptyGroup();
+                        groupId++;
+                        currentHeadings = [label];
+                        groupHasItem = false;
+                    }
+                    continue;
+                }
+                dropped.push(label);
                 continue;
             }
-            const source = line.replace(bullet, "").trim();
-            if (!source) continue;
-            const homework = homeworkSection || HOMEWORK_SENTENCE.test(source.replace(/。$/, ""));
-            const result = homework
-                ? source.replace(/。$/, "").replace(/(?:ことになった|こととなった|こととした)$/, "")
-                : rewriteItem(source);
-            items.push({ source, homework, text: result, ai: !homework && needsAi(result), voice: !homework && VOICE_KEPT.test(result), warning: "" });
+
+            const source = content;
+            const cleanBody = source.replace(/\*\*/g, "").trim();
+            const isHomeworkSentence = HOMEWORK_SENTENCE.test(cleanBody.replace(/。$/, ""));
+            const homework = homeworkSection || isHomeworkSentence;
+            let homeworkText = homework
+                ? cleanBody.replace(/。$/, "").replace(/(?:ことになった|こととなった|こととした)$/, "")
+                : "";
+            if (homeworkSection && homeworkOwner && homeworkText && !homeworkText.startsWith(`${homeworkOwner}：`) && !homeworkText.startsWith(`${homeworkOwner}:`)) {
+                homeworkText = `${homeworkOwner}：${homeworkText}`;
+            }
+            const inSpeakerGroup = !homeworkSection && currentHeadings.length > 0;
+            const speech = !homework || inSpeakerGroup;
+            const result = speech ? rewriteItem(source) : homeworkText;
+            if (speech && currentHeadings.length > 0) groupHasItem = true;
+
+            items.push({
+                source,
+                group: speech ? groupId : 0,
+                headings: speech ? currentHeadings.slice() : [],
+                headingOnly: false,
+                homework,
+                homeworkText,
+                speech,
+                text: result,
+                ai: speech && needsAi(result),
+                voice: speech && VOICE_KEPT.test(result),
+                warning: ""
+            });
         }
-        return { items, skipped };
+        flushEmptyGroup();
+        return { items, dropped };
     }
 
     function buildAiPrompt(items) {
-        const targets = items.map((item, i) => [i + 1, item]).filter(([, item]) => item.ai);
+        const targets = [];
+        let n = 0;
+        for (const item of items) {
+            if (item.headingOnly) continue;
+            n++;
+            if (item.ai) targets.push([n, item]);
+        }
         return [
             AI_INTRO, "", "【条件】", ...AI_CONDITIONS.map((c, i) => `${i + 1}. ${c}`), "", "【直し方の例】",
             ...AI_EXAMPLES.flatMap(([before, after]) => [`元：${before}`, `結果：${after}`]), "",
-            `【直す文】（全部で${targets.length}つ）`, ...targets.map(([n, item]) => `【${n}】${item.text}`)
+            `【直す文】（全部で${targets.length}つ）`, ...targets.map(([no, item]) => `【${no}】${item.text}`)
         ].join("\n");
     }
 
@@ -773,24 +935,49 @@
             const value = m[2].replace(/\s*\n\s*/g, " ").replace(/^結果：/, "").replace(/[*`]/g, "").trim();
             if (value) answers.set(Number(m[1]), value);
         }
-        return items.map((item, i) => {
+        let n = 0;
+        return items.map(item => {
+            if (item.headingOnly) return item;
+            n++;
             if (!item.ai) return item;
-            const answer = answers.get(i + 1);
+            const answer = answers.get(n);
             if (!answer) return { ...item, warning: "AIの返答にこの行がありません" };
             const rawText = answer.replace(/^・/, "").replace(/。?$/, "。");
             if (numbersIn(rawText) !== numbersIn(item.text)) return { ...item, warning: "AIの返答で数字が変わったため、元の文のままにしました" };
             if (rawText.length < item.text.length * 0.5) return { ...item, warning: "AIの返答が短すぎるため、元の文のままにしました" };
             const text = rewriteItem(rawText);
-            return { ...item, text, ai: false, voice: !item.homework && VOICE_KEPT.test(text), warning: needsAi(text) ? "言い回しが残っています" : "" };
+            return { ...item, text, ai: false, voice: (!item.homework || item.speech) && VOICE_KEPT.test(text), warning: needsAi(text) ? "言い回しが残っています" : "" };
         });
     }
 
     function buildDocument(items, meta) {
-        const homework = items.filter(i => i.homework).map(i => `・宿題：${i.text}`);
+        const homework = items.filter(i => !i.headingOnly && i.homework).map(i => `・宿題：${i.homeworkText || i.text}`);
+        const speechLines = [];
+        let prevGroup = null;
+        let prevHeadings = [];
+        for (const item of items) {
+            if (item.homework && !item.speech) continue;
+            const headings = item.headings || [];
+            if (prevGroup === null || item.group !== prevGroup) {
+                if (speechLines.length > 0 && (headings.length > 0 || prevHeadings.length > 0)) {
+                    speechLines.push("");
+                }
+                for (const h of headings) speechLines.push(h);
+            } else {
+                let same = 0;
+                while (same < prevHeadings.length && same < headings.length && prevHeadings[same] === headings[same]) {
+                    same++;
+                }
+                for (let k = same; k < headings.length; k++) speechLines.push(headings[k]);
+            }
+            if (!item.headingOnly) speechLines.push(`・${item.text}`);
+            prevGroup = item.group;
+            prevHeadings = headings;
+        }
         const values = {
             "日付": meta.date, "対応者": meta.staff, "案件": meta.caseName,
             "宿題": homework.length ? homework.join("\n") : "・宿題なし",
-            "発言要旨": items.filter(i => !i.homework).map(i => `・${i.text}`).join("\n")
+            "発言要旨": speechLines.join("\n")
         };
         return OUTPUT_FORMAT.replace(/\{(日付|対応者|案件|宿題|発言要旨)\}/g, (m, key) => values[key]);
     }
@@ -799,7 +986,7 @@
 
     let baseItems = [];
     let items = [];
-    let skipped = [];
+    let dropped = [];
     let lastBuilt = "";
     let made = false;
     let merged = "";
@@ -924,7 +1111,7 @@
         if (data.made) {
             const parsed = parseSource(rawLogEl.value);
             baseItems = parsed.items;
-            skipped = parsed.skipped;
+            dropped = parsed.dropped;
             made = true;
             merged = typeof data.merged === "string" ? data.merged : "";
             items = merged ? mergeReply(baseItems, merged) : baseItems.slice();
@@ -945,26 +1132,21 @@
         lastBuilt = doc;
         outputSectionEl.hidden = false;
 
-        const homeworkCount = items.filter(i => i.homework).length;
-        const speechCount = items.length - homeworkCount;
-        summaryEl.textContent = `元の文章の${items.length}項目をすべて入れました（発言${speechCount}・宿題${homeworkCount}）。`;
+        const realItems = items.filter(i => !i.headingOnly);
+        const homeworkCount = realItems.filter(i => i.homework).length;
+        const speechCount = realItems.filter(i => !i.homework || i.speech).length;
+        const droppedNote = dropped.length ? ` 載せていない見出し：${dropped.join("、")}` : "";
+        summaryEl.textContent = `元の文章の${realItems.length}項目をすべて入れました（発言${speechCount}・宿題${homeworkCount}）。${droppedNote}`;
 
-        const voiceLines = items
-            .map((item, i) => [i + 1, item])
-            .filter(([, item]) => item.voice)
-            .map(([n, item]) => `${n}番目「${item.text.slice(0, 15)}…」`);
-        if (voiceLines.length === 0) {
-            voiceNoteEl.textContent = "";
-            voiceNoteEl.hidden = true;
-        } else {
-            voiceNoteEl.textContent = `「声」や「指摘」は、だれの声か、どれくらい多いかが分かるため残しました：${voiceLines.join("、")}。このままで構いません。`;
-            voiceNoteEl.hidden = false;
-        }
-
+        const voiceLines = [];
         warningsEl.textContent = "";
         let warningCount = 0;
-        items.forEach((item, i) => {
-            const n = `${i + 1}番目「${item.text.slice(0, 15)}…」`;
+        let itemNo = 0;
+        for (const item of items) {
+            if (item.headingOnly) continue;
+            itemNo++;
+            const n = `${itemNo}番目「${item.text.slice(0, 15)}…」`;
+            if (item.voice) voiceLines.push(n);
             if (item.ai && !item.warning) {
                 const li = document.createElement("li");
                 li.textContent = `${n}：言い回しが残っています`;
@@ -976,18 +1158,23 @@
                 warningsEl.appendChild(li);
                 warningCount++;
             }
-        });
-        for (const line of skipped) {
-            const li = document.createElement("li");
-            li.textContent = `箇条書きでないため入れていない文：${line}`;
-            warningsEl.appendChild(li);
-            warningCount++;
+        }
+        if (voiceLines.length === 0) {
+            voiceNoteEl.textContent = "";
+            voiceNoteEl.hidden = true;
+        } else {
+            voiceNoteEl.textContent = `「声」や「指摘」は、だれの声か、どれくらい多いかが分かるため残しました：${voiceLines.join("、")}。このままで構いません。`;
+            voiceNoteEl.hidden = false;
         }
         warningsEl.hidden = warningCount === 0;
 
-        const aiTargets = baseItems
-            .map((item, i) => [i + 1, item])
-            .filter(([, item]) => item.ai);
+        const aiTargets = [];
+        let baseNo = 0;
+        for (const item of baseItems) {
+            if (item.headingOnly) continue;
+            baseNo++;
+            if (item.ai) aiTargets.push([baseNo, item]);
+        }
         aiLinesEl.textContent = "";
         if (aiTargets.length === 0) {
             aiLeadEl.textContent = "";
@@ -1017,7 +1204,7 @@
             return;
         }
         const parsed = parseSource(rawLogEl.value);
-        if (parsed.items.length === 0) {
+        if (!parsed.items.some(i => !i.headingOnly)) {
             alert("項目が見つかりませんでした。Nottaの概要を箇条書きのまま貼り付けてください");
             return;
         }
@@ -1028,7 +1215,7 @@
         }
         baseItems = parsed.items;
         items = baseItems.slice();
-        skipped = parsed.skipped;
+        dropped = parsed.dropped;
         made = true;
         merged = "";
         aiReplyEl.value = "";
@@ -1083,7 +1270,7 @@
         aiReplyEl.value = "";
         baseItems = [];
         items = [];
-        skipped = [];
+        dropped = [];
         lastBuilt = "";
         made = false;
         merged = "";
