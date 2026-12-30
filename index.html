@@ -13,6 +13,9 @@
     <link rel="apple-touch-icon" href="icon-180.png">
     <title>会議録整形ツール</title>
     <style>
+        [hidden] {
+            display: none !important;
+        }
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             background-color: #f0f2f5;
@@ -34,13 +37,17 @@
             color: #007bff;
             margin-bottom: 20px;
         }
+        h2 {
+            font-size: 1rem;
+            margin: 20px 0 10px;
+        }
         label {
             display: block;
             font-weight: bold;
             margin-bottom: 5px;
             font-size: 0.9rem;
         }
-        textarea, input, select {
+        textarea, input {
             width: 100%;
             padding: 12px;
             margin-bottom: 15px;
@@ -50,8 +57,9 @@
             font-size: 16px;
         }
         button {
-            flex: 1;
+            width: 100%;
             padding: 15px;
+            margin-bottom: 15px;
             background-color: #007bff;
             color: white;
             border: none;
@@ -66,38 +74,31 @@
         }
         .copy-btn {
             background-color: #28a745;
-            display: none;
         }
-        .result-area {
-            background: #f8f9fa;
-            padding: 15px;
-            border: 1px solid #ddd;
-            border-radius: 8px;
-            white-space: pre-wrap;
-            font-size: 0.9rem;
-            margin-top: 10px;
-            min-height: 100px;
-            border: 1px solid #eee;
+        .copy-btn:active {
+            background-color: #218838;
+        }
+        .sub-btn {
+            background-color: #6c757d;
+        }
+        .sub-btn:active {
+            background-color: #5a6268;
         }
         .hint {
             font-size: 0.8rem;
             color: #666;
             margin-bottom: 10px;
         }
+        #warnings, #aiLines {
+            font-size: 0.85rem;
+            padding-left: 1.5em;
+            margin: 0 0 15px;
+        }
+        #warnings {
+            color: #dc3545;
+        }
         label[for="aiReply"] {
             margin-top: 25px;
-        }
-        details {
-            margin-bottom: 20px;
-        }
-        summary {
-            font-weight: bold;
-            padding: 12px 0;
-            cursor: pointer;
-        }
-        #result {
-            max-height: 40vh;
-            overflow-y: auto;
         }
     </style>
 </head>
@@ -106,15 +107,6 @@
 <div class="container">
     <h1>会議録整形ツール</h1>
     <p id="offlineStatus" class="hint"></p>
-
-    <details id="settings">
-        <summary>設定（改行の出し方）</summary>
-        <label for="lineBreakMode">改行の出し方（保存されます）</label>
-        <select id="lineBreakMode">
-            <option value="blank">1行ずつ空ける（Locally AIなど、行がつながるとき）</option>
-            <option value="plain">空けない（改行がそのまま出るアプリ）</option>
-        </select>
-    </details>
 
     <label for="meetingDate">日付</label>
     <input type="date" id="meetingDate">
@@ -128,59 +120,34 @@
     <label for="rawLog">元の文章（Nottaの概要など）</label>
     <textarea id="rawLog" rows="10" placeholder="ここにNottaの概要を貼り付けてください"></textarea>
 
-    <button onclick="processLog()">整形を実行（AIへ送信準備）</button>
+    <button id="makeBtn" type="button">会議録を作る</button>
 
-    <label>整形結果</label>
-    <div id="result" class="result-area">ここに結果が表示されます</div>
-    <button id="copyBtn" class="copy-btn" onclick="copyResult()">結果をコピー</button>
+    <section id="outputSection" hidden>
+        <label for="finalText">仕上がり（直接直せます）</label>
+        <textarea id="finalText" rows="16"></textarea>
+        <p id="summary" class="hint" aria-live="polite"></p>
+        <p id="voiceNote" class="hint"></p>
+        <ul id="warnings"></ul>
+        <button id="copyFinalBtn" type="button" class="copy-btn">会議録をコピー</button>
+    </section>
 
-    <label for="aiReply">AIの返答を整える（行がつながった返答や、空行の多い返答を元の形に戻します）</label>
-    <textarea id="aiReply" rows="8" placeholder="AIの返答をここに貼り付けてください"></textarea>
-    <button type="button" onclick="tidyReply()">形を整える</button>
-    <div id="tidyResult" class="result-area">ここに整えた会議録が表示されます</div>
-    <p id="itemCheck" class="hint" aria-live="polite"></p>
-    <button type="button" id="tidyCopyBtn" class="copy-btn" onclick="copyTidyResult()">整えた会議録をコピー</button>
+    <section id="aiSection" hidden>
+        <h2>AIに直してもらう行</h2>
+        <p id="aiLead" class="hint"></p>
+        <ol id="aiLines"></ol>
+        <button id="copyAiBtn" type="button">AIに渡す文をコピー</button>
+        <label for="aiReply">AIの返答</label>
+        <textarea id="aiReply" rows="6" placeholder="Locally AIやLM Studioの返答を貼り付けてください"></textarea>
+        <button id="mergeBtn" type="button">返答を会議録に入れる</button>
+    </section>
+
+    <button id="clearBtn" type="button" class="sub-btn">入力した文章を消す</button>
     <p class="hint" id="toolVersion"></p>
 </div>
 
 <script>
-    // 調整するときは、ここだけを直す
-    const TOOL_VERSION = "2026-12-30";
-
-    const INTRO = "あなたは打合せ記録を作る担当者です。下の【元の文章】は、発言を第三者の目線でまとめたものです。これを、発言の中身そのものを書いた箇条書きに直し、最後にある【出力形式】の「（ここに宿題）」と「（ここに発言要旨）」の場所だけを置き換えてください。";
-
-    const CONDITIONS = [
-        "元の文章の1項目を「・」から始まる1行にする。順番を変えない。項目を減らさない。「課題」などの項目も、最後まで全部書く。元の文章のどの項目も、宿題か発言要旨のどちらか一方に必ず書く。見出し、時刻、会議全体の説明は書かない。",
-        "発言したことを表す文末は、どの行でも必ず取り除く。例：述べた、尋ねた、確認した、伝えた、指摘した、紹介した、説明した、報告した、期待を述べた、賛意を示した。",
-        "取り除いた後は、発言した人が話している文にする。意見や事実は「〜である。」「〜だ。」、質問は「〜はどうか。」「〜か。」、確認は「〜という理解でよいか。」、希望は「〜したい。」「〜を期待する。」で終える。",
-        "「合意した」「決定した」「提案した」は、会議で決まったことなので残す。",
-        "元の文に「○○氏は」があり、発言したことを表す文末を取り除いたときは、必ず「○○氏によると」に変える。「提案した」などを残すときは「○○氏は」のままにする。「○○氏は」がないときは、だれの発言かを書き足さない。",
-        "人名、数字、日付、理由、対象、具体例は省かない。書かれていないことを足さない。「です」「ます」は使わない。",
-        "宿題は、会議の後にだれかがすると決まった作業のこと。「ToDo」「次のアクション」「宿題」の項目と、「〜することになった」「〜までに提出する」などの文が当たる。1つにつき「・宿題：」から始まる1行にし、担当者と期限を書く。担当者や期限が書かれていないときは、足さない。",
-        "質問、意見、期待、要望、会議で決まった日時や方針、まだ決まっていないことは宿題ではない。宿題が1つもないときは「・宿題なし」とだけ書く。"
-    ];
-
-    const EXAMPLES = [
-        ["駐車場の利用について、現状と今後の見通しを尋ねた。", "・駐車場の利用について、現状と今後の見通しはどうか。"],
-        ["補助金の対象は市内の団体に限られる、という理解を確認した。", "・補助金の対象は市内の団体に限られるという理解でよいか。"],
-        ["年度内に工事が終わる見通しがあるかを確認した。", "・年度内に工事が終わる見通しはあるか。"],
-        ["高齢の利用者に向けた、分かりやすい案内が早く整うことへの期待を述べた。", "・高齢の利用者に向けた、分かりやすい案内が早く整うことを期待する。"],
-        ["受付の窓口を増やすべきだと述べた。", "・受付の窓口を増やすべきである。"],
-        ["工事が長引くと、近くの店の売上減につながり得ると述べた。", "・工事が長引くと、近くの店の売上減につながり得る。"],
-        ["人手を集める難しさを指摘し、休日に開館できない例を紹介した。", "・人手を集めることが難しい。休日に開館できない例がある。"],
-        ["地域の交流が重要だとし、夜間開館の取り組みに賛意を示した。", "・地域の交流が重要であり、夜間開館の取り組みに賛成である。"],
-        ["進展があれば、改めて話を聞きたいと伝えた。", "・進展があれば、改めて話を聞きたい。"],
-        ["高橋氏は、駐車場が足りないと述べた。", "・高橋氏によると、駐車場が不足している。"],
-        ["田村氏は、去年の来場者が500人だったと報告した。", "・田村氏によると、去年の来場者は500人だった。"],
-        ["西川氏は、代わりに公民館を使う案を示し、定員は60人であると説明した。", "・西川氏によると、代わりに公民館を使う案があり、定員は60人である。"]
-    ];
-
-    const HOMEWORK_EXAMPLES = [
-        ["森氏は、会場の見積もりを3月8日までに取ることになった。", "・宿題：森氏が会場の見積もりを取る（3月8日まで）"],
-        ["見本の送付は、業者側が来週までに行うことになった。", "・宿題：業者側が見本を送付する（来週まで）"],
-        ["森氏：参加者名簿の作成", "・宿題：森氏が参加者名簿を作成する"],
-        ["進展があれば、改めて話を聞きたいと伝えた。", "宿題ではない。発言要旨に書く。"]
-    ];
+    // ===== 調整するときは、ここだけを直す =====
+    const TOOL_VERSION = "2026-12-30c";
 
     const OUTPUT_FORMAT = [
         "日　付：{日付}",
@@ -194,53 +161,515 @@
         "{発言要旨}"
     ].join("\n");
 
-    let isInitialized = false;
-    let generatedPrompt = "";
-    let tidiedText = "";
-
-    const toolVersionEl = document.getElementById('toolVersion');
-    if (toolVersionEl) {
-        toolVersionEl.textContent = "版：" + TOOL_VERSION;
-    }
-
-    // 保存された設定を読み込む
-    window.onload = function() {
-        const savedLineBreakMode = localStorage.getItem('lineBreakMode');
-        const lineBreakModeEl = document.getElementById('lineBreakMode');
-        lineBreakModeEl.value = (savedLineBreakMode === 'blank' || savedLineBreakMode === 'plain') ? savedLineBreakMode : 'blank';
-
-        const savedStaffName = localStorage.getItem('staffName');
-        const staffNameEl = document.getElementById('staffName');
-        if (savedStaffName !== null) {
-            staffNameEl.value = savedStaffName;
-        }
-
-        lineBreakModeEl.addEventListener('change', saveSettings);
-        staffNameEl.addEventListener('input', saveSettings);
-
-        isInitialized = true;
+    // 発言を表す動詞の一覧（過去形）。活用の型ごとに分けて持つ
+    const SPEECH_VERBS = {
+        // 「〜する」の動詞（説明した・説明している・説明する・説明し・説明して）
+        suru: [
+            "回答した", "説明した", "報告した", "指摘した", "主張した", "強調した",
+            "紹介した", "言及した", "補足した", "明らかにした", "断言した", "明言した",
+            "発言した", "発表した", "表明した", "宣言した", "約束した", "注意した",
+            "警告した", "忠告した", "助言した", "懸念した", "心配した", "危惧した",
+            "不安視した", "問題視した", "疑問視した", "批判した", "非難した", "反論した",
+            "反対した", "否定した", "謝罪した", "陳謝した", "釈明した", "弁明した",
+            "評した", "評価した", "意見した", "提案した", "提起した", "提言した",
+            "要望した", "要請した", "依頼した", "お願いした", "訂正した", "力説した",
+            "共有した", "案内した", "分析した", "試算した"
+        ],
+        // 一段動詞（述べた・述べている・述べる・述べ・述べて）
+        ichidan: [
+            "述べた", "伝えた", "答えた", "訴えた", "付け加えた", "打ち明けた",
+            "呼びかけた", "認めた", "感想を述べた", "求めた", "力を込めた",
+            "意欲を見せた", "語気を強めた", "まとめた", "結論づけた"
+        ],
+        // 五段「〜す」の動詞（話した・話している・話す・話し・話して）
+        su: [
+            "話した", "明かした", "こぼした", "漏らした", "念を押した", "くぎを刺した",
+            "釘を刺した", "警鐘を鳴らした", "促した", "意欲を示した", "見解を示した",
+            "理解を示した", "難色を示した"
+        ],
+        // 五段「〜る」の動詞（語った・語っている・語る・語り・語って）
+        ru: ["語った", "言い切った", "振り返った", "胸を張った", "締めくくった"],
+        // 五段「〜う」の動詞（言った・言っている・言う・言い・言って）
+        u: ["言った"],
+        // 五段「〜く」の動詞（嘆いた・嘆いている・嘆く・嘆き・嘆いて）
+        ku: ["嘆いた", "ぼやいた", "説いた"],
+        // 五段「〜む」の動詞（意気込んだ・意気込んでいる・意気込む・意気込み・意気込んで）
+        mu: ["意気込んだ"]
     };
 
-    // 設定を保存する関数
-    function saveSettings() {
-        if (!isInitialized) return;
-        localStorage.setItem('lineBreakMode', document.getElementById('lineBreakMode').value);
-        localStorage.setItem('staffName', document.getElementById('staffName').value);
+    // 発言を表す動詞から、文末用（た・ている・る）・途中用（し・て）・辞書形（る・す等）の表現を作る
+    function buildSpeechVerbPattern(kind) {
+        const specs = [
+            [SPEECH_VERBS.suru, /した$/, "した|している|する", "して?", "する"],
+            [SPEECH_VERBS.ichidan, /た$/, "た|ている|る", "て?", "る"],
+            [SPEECH_VERBS.su, /した$/, "した|している|す", "して?", "す"],
+            [SPEECH_VERBS.ru, /った$/, "った|っている|る", "り|って", "る"],
+            [SPEECH_VERBS.u, /った$/, "った|っている|う", "い|って", "う"],
+            [SPEECH_VERBS.ku, /いた$/, "いた|いている|く", "き|いて", "く"],
+            [SPEECH_VERBS.mu, /んだ$/, "んだ|んでいる|む", "み|んで", "む"]
+        ];
+        const parts = [];
+        for (const [list, tail, endTail, midTail, dictTail] of specs) {
+            const stems = list.map(v => v.replace(tail, "")).sort((a, b) => b.length - a.length);
+            const suffix = kind === "end" ? endTail : kind === "dict" ? dictTail : midTail;
+            parts.push(`(?:${stems.join("|")})(?:${suffix})`);
+        }
+        return `(?:${parts.join("|")})`;
+    }
+    const SPEECH_VERB_END = buildSpeechVerbPattern("end");
+    const SPEECH_VERB_MID = buildSpeechVerbPattern("mid");
+    const SPEECH_VERB_DICT = buildSpeechVerbPattern("dict");
+
+    // 発言の動詞や IDIOMS の前に付く強め・繰り返し・様子の言葉
+    const SPEECH_MODIFIER = "(?:改めて|再度|強く|重ねて|繰り返し|はっきり|[^。、をがはと]{1,6}[にで])*";
+
+    // 気持ちやしぐさで発言を表す言い回しの一覧
+    const IDIOMS = [
+        "声を荒らげた", "胸をなで下ろした", "首をかしげた", "首を横に振った",
+        "肩を落とした", "頭を抱えた", "眉をひそめた", "苦言を呈した",
+        "異を唱えた", "疑問を投げかけた", "声を上げた", "声を強めた",
+        "口をそろえた", "期待感を示した", "危機感を示した", "危機感をあらわにした",
+        "不満をあらわにした", "不快感を示した", "詰め寄った", "迫った",
+        "食い下がった", "突っ込んだ", "切り出した", "持ちかけた",
+        "応じた", "返した", "続けた", "結んだ",
+        "ため息をついた", "不満を漏らした", "不安を漏らした", "不安をのぞかせた",
+        "本音を漏らした", "期待をのぞかせた", "難しい顔をした", "釘を刺した",
+        "念押しした", "指示した", "命じた", "言い添えた",
+        "言い放った", "つぶやいた", "口にした", "ほのめかした",
+        "示唆した", "触れた", "まくし立てた", "もらした",
+        "嘆息した", "感心した", "驚いた", "喜んだ",
+        "安堵した", "残念がった", "戸惑いを見せた", "強く訴えた",
+        "強く求めた", "改めて述べた", "繰り返した"
+    ];
+    const IDIOM_END = `(?:${IDIOMS.slice().sort((a, b) => b.length - a.length).join("|")})`;
+
+    // 引用の「と」の直前に来る、文の終わりの形（名詞の後の「と」を消さないため）
+    const PREDICATE_END = "(?:のでは|[いだるたかうくすつぬぶむぐん」]|べき|見込み|見通し|方針|予定|必要|不要|可能|困難|妥当|適切|不十分|十分|時期尚早)";
+
+    // 「と」の直前に来ても引用の終わりではない言葉（ほか・多く・何人か など）
+    const NOT_QUOTE_BEFORE_TO = /(?:ほか|なか|何人か|いくつか|静か|わずか|豊か|確か|多く|近く|お互い|つい|うち|ほう|かた|あいだ)$/;
+
+    // 「と」の直後に来ると引用ではなく別の意味になる語（ときに・ところ・とおり・とも・として・という・とたん・となる・となった）
+    const NOT_QUOTED_AFTER_TO = "の|き|ころ|おり|も|して|いう|たん|なる|なった";
+
+    // 「〜と＋動詞」でも発言ではない終わり方（判断・決定・思考・受け身・判明・通知など）
+    const NOT_REPORTED_END = /(?:判断した|決めた|決定した|合意した|一致した|感じた|思った|考えた|見込んだ|見積もった|みなした|なった|分かった|わかった|判明した|れた|られる|(?:通知|周知|連絡)(?:した|する|している))$/;
+
+    // これからの行動（相手に説明する・依頼するなど）を残すための目印
+    const FUTURE_ACTION_VERB = /(?:依頼する|お願いする|要請する|要望する|説明する|報告する|提案する|提言する|伝える|求める|呼びかける|回答する|答える|共有する|発表する)$/;
+    const ACTION_TARGET = /(?:者|民|員|県|市|国|課|部|側|校|社|氏|さん|団体|委員会|事務局)(?:に対し|に|へ)/;
+    function isFutureAction(text) {
+        return FUTURE_ACTION_VERB.test(text) && ACTION_TARGET.test(text);
     }
 
-    function buildInstruction() {
+    // 時期や順序を表す言葉（「4月から、」「昨年から、」を話し手と間違えないため）
+    const TIME_OR_ORDER = /(?:月|年|日|週|時|度|期|昨年|来年|今年|今後|これまで|以前|最初|前回|次回|当初|冒頭)$/;
+
+    // 「〜を確認した」「〜を聞いた」を「〜はどうか」に直してよい名詞の一覧
+    const ASK_NOUNS = "見通し|状況|時期|方法|理由|内容|予定|対応|考え|見解|影響|費用|課題|方針|期間|期限|内訳|人数|件数|日程|範囲|条件|基準|対象|体制|規模|手順|進捗|場所|割合|効果|有無|可否|経緯|根拠|詳細|見込み|進み具合";
+
+    // 「〜との＋名詞」を分類するための名詞の一覧
+    const THOUGHT_NOUNS = "認識|考え|見解|見方|立場|希望";
+    const REPORT_NOUNS = "報告|説明|回答|発言|話";
+    const VOICE_NOUNS = "声|意見|指摘|要望|批判|懸念|不安|質問|提案|苦情|不満|訴え|問い|疑問|異論|反論";
+
+    // 声や指摘を残す目印（量や広がり・場）
+    const VOICE_KEEP_CONTEXT = /(?:では、|の間で|多い|多く|相次い|一部の|複数|多数|根強い|広が(?:る|り|っ))/;
+
+    // 時期の「4月から、」を除いて、声や指摘を残す文脈があるかを調べる
+    function hasVoiceKeepContext(text) {
+        if (VOICE_KEEP_CONTEXT.test(text)) return true;
+        for (const m of text.matchAll(/([^。、]+)から(?:は|も|、|「)/g)) {
+            if (!TIME_OR_ORDER.test(m[1])) return true;
+        }
+        return false;
+    }
+
+    // 「と」の直前が引用の終わりでない言葉（ほか・多く など）なら書き換えない
+    function keepIfNotQuote(m, head, offset, full) {
+        return NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head) ? m : head;
+    }
+    function midPeriodIfQuote(m, head, offset, full) {
+        return NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head) ? m : `${head}。`;
+    }
+
+    // 残した「声」や「指摘」の行を見つける目印（画面で確認を促すため）
+    const VOICE_KEPT = new RegExp(
+        `(?:との|という)(?:${VOICE_NOUNS})|(?:する|求める|望む|訴える|の)(?:${VOICE_NOUNS})[がも]|(?:${VOICE_NOUNS})(?:が(?:ある|あり|多い|相次い|多かっ|出ている|広が)|も(?:ある|多い|根強い)|を受けている|を出している)`
+    );
+
+    // 発言の表現を消したあと、語尾が「べき」「見込み」などなら「である」を補う
+    const ADD_DEARU = /(?:べき|見込み|見通し|方針|予定|計画|考え|意向|必要|不要|可能|困難|妥当|適当|適切|不十分|十分|時期尚早)$/;
+
+    // 残す言葉（合意・決定・見込み・期待など）で終わる文は変えない
+    const KEEP = /(?:合意した|決定した|決めた|申し合わせた|ことで一致した|ことで了承された|ことが決まった|となった|になった|考えている|見込んでいる|期待する)$/;
+
+    // 「です・ます」を「である」に直す規則（文末だけ）
+    const POLITE_RULES = [
+        // 「〜とのことです」を消す
+        [/とのこと(?:です|だ|である)$/, ""],
+        // 丁寧語を常体にそろえる
+        [/([しべねえめれけせ])ました$/, "$1た"],
+        [/ています$/, "ている"],
+        [/ていません$/, "ていない"],
+        [/いました$/, "いた"],
+        [/でした$/, "だった"],
+        [/([いたるう])です$/, "$1"],
+        [/です$/, "である"]
+    ];
+
+    // 文の途中の直し方。すべて順番に使う
+    const MIDDLE_RULES = [
+        // 「〜との考えを示し、」「〜という考えを示し、」を文の区切りにする
+        [/(?:との|という)(?:考え|認識|見解|見方|意見|立場|希望)を(?:示し|述べ)て?、/g, "。"],
+        // 「〜との見通しを示し、」「〜という見通しを示し、」を「〜見通しである。」にする
+        [/(?:との|という)(見通し|見込み|方針)を(?:示し|述べ|説明し)て?、/g, "$1である。"],
+        // 「〜と慎重な見方を示し、」のような表現を文の区切りにする（名詞の後の「と」は消さない）
+        [new RegExp(`(${PREDICATE_END})と(?!${NOT_QUOTED_AFTER_TO})[^。、はがを]{1,12}を(?:示し|見せ|述べ|語り)て?、`, "g"), midPeriodIfQuote],
+        // 一覧の動詞による「〜と述べ、」「〜と説明し、」などを文の区切りにする（名詞の後の「と」は消さない）
+        [new RegExp(`(べき|見込み|見通し|方針|予定|計画|必要|不要|可能|困難|妥当|適切|不十分|十分|時期尚早)と${SPEECH_MODIFIER}${SPEECH_VERB_MID}、`, "g"), "$1である。"],
+        [new RegExp(`(${PREDICATE_END})と${SPEECH_MODIFIER}${SPEECH_VERB_MID}、`, "g"), midPeriodIfQuote],
+        // 発言の引用の「〜として、」を文の区切りにする（名詞の「対策として、」は残す）
+        [/(べき)として、/g, "$1である。"],
+        [/([いだるたう」])として、/g, midPeriodIfQuote],
+        // 「〜ことを指摘し、」などを文の区切りにする
+        [/ことを(?:指摘し|説明し|報告し|紹介し|確認し|伝え)て?、/g, "。"],
+        // 「〜ている現状を共有し、」などを文の区切りにする
+        [/(いる|ある|ない|た)(?:現状|状況|実情|実態)を(?:共有し|説明し|紹介し|報告し)て?、/g, "$1。"],
+        // 「〜を指摘し、」「〜に言及し、」を「があり、」にする
+        [/(?:を指摘し|に言及し)て?、/g, "があり、"],
+        // 「〜を訴え、」を「を求める。」にする
+        [/を訴えて?、/g, "を求める。"],
+        // 「〜とされている点を確認し、」を「とされているが、」にする
+        [/とされている点を確認し、/g, "とされているが、"],
+        // 「〜を評価し、」を「を評価する。」にする
+        [/を評価し、/g, "を評価する。"],
+        // 「〜案を示し、」を「案があり、」にする
+        [/案を示し、/g, "案があり、"],
+        // 「確認したところ、」を消す（文頭や読点の後なら空に、語句の直後なら読点にする）
+        [/(^|、)確認したところ、/g, "$1"],
+        [/確認したところ、/g, "、"],
+        // 文の途中の「見込みと回答があり、」を「見込みである。」にする
+        [/見込みと回答があり、/g, "見込みである。"]
+    ];
+
+    // 文末が発言として直ったときだけ使う文の途中の直し方（「手を挙げ、」「名簿に触れ、」などの動作は守る）
+    const MIDDLE_SPEECH_ONLY_RULES = [
+        [/(?:に触れ|を挙げ|を紹介し|を提示し)て?、/g, "があり、"]
+    ];
+
+    // 文末の直し方。1つの文に、上から最初に合ったものを1回だけ使う（特別なものを上に、一般のものを下に置く）
+    const ENDING_RULES = [
+        // 「○○から、〜との報告・連絡を受けた」などを「○○によると、〜」にする（○○が時期や順序のときは「○○から、」を残す）
+        [/^([^、]{1,12})から、(.*)(?:との|という)(?:報告|説明|回答|発言|話|連絡|助言)(?:(?:が|も)(?:あった|出た|出された|寄せられた)|を受けた)?$/,
+            (m, who, body) => TIME_OR_ORDER.test(who) ? `${who}から、${body}` : `${who}によると、${body}`],
+
+        // 質問・確認の決まった形を「〜か」「〜はどうか」にする
+        [/、?(?:である)?という理解を(?:確認した|示した)$/, "という理解でよいか"],
+        [/(見通し|予定|可能性|考え)があるか(?:を|について)?、?(?:改めて|再度)?(?:確認した|質問した|尋ねた|聞いた)$/, "$1はあるか"],
+        [/か[？?]?(?:を|について|と)?、?(?:改めて|再度)?(?:確認した|質問した|尋ねた|聞いた|問うた|ただした|問いただした|打診した|確認する|質問する|尋ねる|確認したい|質問|確認)$/, "か"],
+        // 「〜か（どうか）、質問があった・確認を求めた」などを「〜か」「〜かどうか」にする
+        [/(か(?:どうか)?)[？?]?、?(?:質問|確認|問い合わせ)(?:があった|が出た|を求めた)$/, "$1"],
+        // 「〜と（だれか）が指摘した・訴えた」などを「〜との（指摘・訴え等）が（だれか）からある」にする
+        [new RegExp(`(${PREDICATE_END})と(?!${NOT_QUOTED_AFTER_TO})([^。、をはにが]{1,12})が(?:(指摘|要望|批判|提案|質問)した|(訴え)た)$`),
+            (m, head, who, n1, n2, offset, full) => NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head) ? m : `${head}との${n1 || n2}が${who}からある`],
+        // 質問の「〜かと＋動詞た」は一覧にない動詞でも消す（ところ・ときに等や「ほか・静か・何人か」は除く）
+        [new RegExp(`(か)[？?]?と(?!${NOT_QUOTED_AFTER_TO})[^。、]+た$`), keepIfNotQuote],
+        [/について(?:質問が出た|質問があった|質問した|尋ねた|聞いた|確認した|質問する|尋ねる|確認したい)$/, "についてはどうか"],
+        // 「〜について説明があった・報告があった」などを「〜について」にする
+        [/について(?:説明|報告|紹介|発言|話)が(?:あった|出た)$/, "について"],
+
+        // 「〜と期待を寄せた」「〜への期待を示した」を「期待する」にする（名詞の後の「と」は消さない）
+        [new RegExp(`(${PREDICATE_END})との?期待を(?:示した|示す|述べた|述べる|伝えた|寄せた)$`),
+            (m, head, offset, full) => NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head) ? m : `${head}と期待する`],
+        [/への期待を(?:示した|示す|述べた|述べる|伝えた|寄せた)$/, "を期待する"],
+
+        // 「〜と＋（1〜10字の名詞等）＋を＋発言の動詞」を消す（名詞の後の「と」は消さない）
+        [new RegExp(`(${PREDICATE_END})と(?!${NOT_QUOTED_AFTER_TO})[^。、をはがに]{1,10}を(?:${SPEECH_VERB_END}|求めた|求める|求めている|促した|促す|受けた|受ける|示した|示す|示している|見せた|見せる|見せている|出した|出す|漏らした|漏らす|もらした|口にした|にじませた|あらわにした|強めた|募らせた|浮かべた|抱いた|投げかけた|寄せた|ぶつけた|悩ませた|訴えた|込めた|隠さなかった)$`), keepIfNotQuote],
+        // 「〜という考え・認識・見方・意見を示した」を消す
+        [new RegExp(`(${PREDICATE_END})(?:との?|と)?いう(?:考え|認識|見方|意見)を(?:示した|示す|示している|述べた|述べる|伝えた|表明した)$`), keepIfNotQuote],
+        // 「〜と説明を受けた」「〜と連絡を受けた」などを消す（名詞の後の「と」は消さない）
+        [new RegExp(`(${PREDICATE_END})と(?:説明|報告|指摘|要望|依頼|質問|提案|連絡)を受けた$`), keepIfNotQuote],
+
+        // 賛成・懸念・意向・可能性・前向き・必要性・重要性・問題視などの決まった言い回し
+        [/に(?:賛意を示した|賛意を示す|賛同した|賛同を示した|賛成した)$/, "に賛成である"],
+        [/懸念を(?:示した|示す|説明した|述べた|伝えた|表明した|指摘した)$/, "懸念がある"],
+        [/(?:との|という)意向を(?:示した|示す|示している|述べた|伝えた|表明した)$/, ""],
+        [/([るうくすつぬぶむぐの]|たい)意向を(?:示した|示す|示している|述べた|伝えた|表明した)$/, "$1意向である"],
+        [/可能性(?:に言及した|を指摘した|を示した|に触れた)$/, "可能性がある"],
+        // 「〜な姿勢・考え・見方・立場・態度を示した・見せた」を「〜である」にする
+        [/な(?:姿勢|考え|見方|立場|態度)を(?:示した|示す|示している|見せた|見せる|見せている)$/, "である"],
+        [/の必要性を(?:示した|示す|述べた|指摘した|強調した|訴えた|説明した)$/, "が必要である"],
+        [/の重要性を(?:示した|示す|述べた|指摘した|強調した|訴えた|説明した)$/, "が重要である"],
+        [/点を(?:問題視した|課題とした|課題に挙げた)$/, "点が問題である"],
+        // 「〜を問題視した・課題視した」「〜ことを問題視した」を「が問題である」にする
+        [/を(?:問題視|課題視)(?:した|する|している)$/, "が問題である"],
+
+        // 「〜の状況を説明した」などの状況・実情の言い回しを消す
+        [/^(.*(?:いる|ある|ない))(現場|地域|学校|自治体|施設|家庭)の(?:状況|現状|実情|実態)を(?:説明|共有|紹介|報告)(?:した|する)?$/, "$2では、$1"],
+        [/(いる|ある|ない|た)(?:状況|現状|実情|実態)を(?:説明|共有|紹介|報告)(?:した|する)?$/, "$1"],
+
+        // 「〜のではないかとの疑問を呈した」を「〜のではないか」にする
+        [/のではないかと(?:の|いう)?疑問を(?:呈した|示した|述べた)$/, "のではないか"],
+
+        // 「(る・た・い・の)案を示した・出した・説明した」を「案がある」にする
+        [/([るたいの])案を(?:示した|示す|出した|出す|説明した|説明する)$/, "$1案がある"],
+        [/([るたいの])案が(?:出た|出された|示された|あった)$/, "$1案がある"],
+
+        // 見通し・見込み・方針・予定・計画・考えを「〜である」にする（直前が「る・た・い・ない・との・という」のときだけ）
+        [/(?:との|という)(見通し|見込み|方針|予定|計画)を(?:示した|示す|述べた|説明した|伝えた|明らかにした|報告した)$/, "$1である"],
+        [/([るたい])(見通し|見込み|方針|予定|計画)を(?:示した|示す|述べた|説明した|伝えた|明らかにした|報告した)$/, "$1$2である"],
+        [/(る|ない)考えを(?:示した|示す|述べた|伝えた|明らかにした)$/, "$1考えである"],
+
+        // 「〜ことを伝えた・確認した・明らかにした・認めた」などを消す
+        [/ことを(?:確認した|指摘した|説明した|報告した|紹介した|伝えた|明らかにした|明かした|認めた|強調した|訴えた|付け加えた|補足した)$/, ""],
+
+        // 「〜との・という認識・考え・見方で一致した」を消す（「〜ことで一致した」は残る）
+        [/(?:との|という)(?:認識|考え|見方)で一致した$/, ""],
+
+        // 「〜よう指示した・依頼があった・念を押した・注意した・促した」などを「〜よう求める」にする
+        [new RegExp(`よう${SPEECH_MODIFIER}(?:(?:指示|依頼|要請|要望|念押し)(?:した|する|があった|が出た|を受けた)|念を押した|くぎを刺した|釘を刺した|注意した|促した|求めた)$`), "よう求める"],
+
+        // 考えの名詞（認識・考え・見解・見方・立場・希望）が付く「〜との・という＋名詞」を消す
+        [new RegExp(`(?:との|という)(?:${THOUGHT_NOUNS})(?:を(?:示した|示す|示している|述べた|述べる|述べている|伝えた|伝える|表明した|表明する|明らかにした)|(?:が|も)(?:あった|出た|出された|寄せられた))?$`), ""],
+
+        // 報告の名詞（報告・説明・回答・発言・話・連絡・助言）が付く「〜との・という＋名詞」を消す（量がある文と名詞の後の「と」は残る）
+        [new RegExp(`(?:との|という)(?:${REPORT_NOUNS}|連絡|助言)(?:(?:が|も)(?:あった|出た|出された|寄せられた)|を(?:受けた|した|述べた|伝えた|行った))?$`), ""],
+        [new RegExp(`(${PREDICATE_END})と(?:報告|説明|回答|発言)(?:が(?:あった|出た|出された|寄せられた))?$`), keepIfNotQuote],
+
+        // 声の名詞：量・外からの指摘・並べる「〜も」は残して文末を整える
+        [new RegExp(`(${VOICE_NOUNS})が(?:多く|相次いで)(?:出た|上がった|あった|出された|寄せられた)$`), "$1が多い"],
+        [new RegExp(`((?:との|という|[るむすの])(?:${VOICE_NOUNS}))を受けた$`), "$1がある"],
+        [new RegExp(`(${VOICE_NOUNS})も(?:あった|出た|上がった|出された|寄せられた)$`), "$1もある"],
+
+        // 声の名詞（との・という付き・引用の「と」付き）：だれの声か・量があれば残して「がある」、なければ消す
+        [new RegExp(`(?:との|という)(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた)$`),
+            (m, noun, offset, full) => hasVoiceKeepContext(full) ? m.replace(/が(?:あった|出た|上がった|出された|寄せられた)$/, "がある") : ""],
+        [new RegExp(`(${PREDICATE_END})と(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた)$`),
+            (m, head, noun, offset, full) => {
+                if (NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head)) return m;
+                return hasVoiceKeepContext(full) ? `${head}と${noun}がある` : head;
+            }],
+
+        // 声の名詞（との無し・動詞の後ろ）：だれの声か・量があれば残し、なければ動詞まで残す
+        [new RegExp(`([をにと][^。、]{1,10}[るむす])(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた)$`),
+            (m, head, noun, offset, full) => hasVoiceKeepContext(full) ? `${head}${noun}がある` : head],
+
+        // 声の名詞（との無し・その他）：迷う形は残して「がある」にそろえる
+        [new RegExp(`(${VOICE_NOUNS})が(?:あった|出た|上がった|出された|寄せられた)$`), "$1がある"],
+
+        // 「〜と報告された」「〜とした」「〜と確認した」を消す（名詞の後の「と」は消さない）
+        [new RegExp(`(${PREDICATE_END})と(?:報告|説明|指摘|発表|回答)された$`), keepIfNotQuote],
+        [new RegExp(`(${PREDICATE_END})とした$`), keepIfNotQuote],
+        [new RegExp(`(${PREDICATE_END})と${SPEECH_MODIFIER}確認(?:した|している)$`), keepIfNotQuote],
+
+        // 「〜と述べるにとどめた」「〜と話すにとどまった」を消す（名詞の後の「と」は消さない）
+        [new RegExp(`(${PREDICATE_END})と${SPEECH_MODIFIER}${SPEECH_VERB_DICT}にとど(?:めた|まった|める|まる)$`), keepIfNotQuote],
+
+        // 気持ちやしぐさによる「〜と＋IDIOMS」を消す（名詞の後の「と」は消さない）
+        [new RegExp(`(${PREDICATE_END})と${SPEECH_MODIFIER}${IDIOM_END}$`), keepIfNotQuote],
+
+        // 発言を表す動詞の一覧による「〜と＋動詞」を消す（名詞の後の「と」は消さない）
+        [new RegExp(`(${PREDICATE_END})と${SPEECH_MODIFIER}${SPEECH_VERB_END}$`), keepIfNotQuote],
+
+        // 「〜たと」「〜べきと」「〜べきだと」の後に14字以内で「た」で終わる形は、一覧にない動詞でも消す（助詞や判断・受け身等は除く）
+        [new RegExp(`(た|べきだ?)と(?!${NOT_QUOTED_AFTER_TO})[^。、をがはにてで]{1,13}た$`),
+            (m, head, offset, full) => (KEEP.test(full) || NOT_REPORTED_END.test(full) || NOT_QUOTE_BEFORE_TO.test(full.slice(0, offset) + head)) ? m : head],
+
+        // 「〜という」を消す
+        [/(い|だ|る|た)という$/, "$1"],
+
+        // 「〜よう求めた」「協力を促した」を「〜求める」にする
+        [/(を|よう)求めた$/, "$1求める"],
+        [/(協力|参加|注意)を(?:呼びかけた|促した)$/, "$1を求める"],
+
+        // 「名詞＋を/に/について＋動詞」の一般規則
+        [/を(?:改めて|再度)?(?:質問した|尋ねた|質問する|尋ねる|尋ねたい)$/, "はどうか"],
+        [new RegExp(`(${ASK_NOUNS})を(?:改めて|再度)?(?:確認した|聞いた|確認する|確認したい)$`), "$1はどうか"],
+        [/(?:を|について)(?:説明|報告|共有)(?:した|する|している)$/, "について"],
+        [/(?:を|に|について)(?:紹介した|紹介する|指摘した|指摘する|言及した|言及する|触れた|触れる|挙げた|挙げる|提示した|提示する)$/, "がある"],
+        [/(?:を|について)強調(?:した|する|している)$/, "が重要である"],
+        [/(?:を|について)(?:訴えた|訴える|主張した|主張する|要望した|要望する|呼びかけた|呼びかける)$/, "を求める"],
+        [/を提案した$/, "を提案する"],
+        [/を評価した$/, "を評価する"]
+    ];
+
+    // これが残っている文は、AIに直してもらう
+    const LEFTOVER = new RegExp(
+        `(?:述べ|尋ね|質問し|確認し|伝え|指摘し|紹介し|説明し|報告し|依頼し|強調し|言及し|要望し|示し|(?:を|について)共有し|訴え|主張し|呈し|問題視し|呼びかけ|打診し|促し|明らかにし|表明し|提起し|求め|提案し|提示し)(?:た|、|ている)|(?:を挙げ|に触れ)(?:た|ている)|(?:を示す|を説明|を確認|を質問|を指摘|を紹介|を報告|を聞いた|確認したい|(?:声|意見|指摘|要望|批判|苦情|質問|提案|説明|報告)を受けた|質問が出た|声が上がった|(?:との|という)(?:${REPORT_NOUNS}|連絡|助言)(?:があった|が出た|が出された|が寄せられた)?|${PREDICATE_END}と(?:報告|説明|回答|発言)(?:があった|が出た|が出された|が寄せられた)?|(?:${VOICE_NOUNS})(?:があった|が出た|が上がった|が出された|が寄せられた)|ました|ません|ます|です)$`
+    );
+
+    // 「〜と＋動詞」で一覧にない言い回しを AI に任せる（判断・決定・条件の「と」などは除く）
+    const REPORTED = new RegExp(`(のでは|べきだ?|[たかるいだうくむ])と(?!${NOT_QUOTED_AFTER_TO})[^。、をがはにてで]{0,14}[たる]$`);
+    // 「と」の後に助詞があっても、発言の言い回しらしい終わり方なら AI に任せる
+    const REPORTED_WITH_PARTICLE = new RegExp(
+        `(のでは|べきだ?|[たかるいだうくむ])と(?!${NOT_QUOTED_AFTER_TO})[^。、]{0,14}(?:を(?:ついた|漏らした|もらした|見せた|示した|のぞかせた|述べた|語った|説明した|訴えた)|が(?:指摘した|述べた|話した|訴えた|説明した|要望した))$`
+    );
+
+    // 宿題とみなす見出しと文
+    const HOMEWORK_HEADING = /ToDo|TODO|To Do|タスク|宿題|次のアクション|アクションアイテム|ネクストアクション/i;
+    const HOMEWORK_SENTENCE = /(?:までに.*|(?:氏|さん|側|担当|課|部|委員|発言者\d+)[がは].*)(?:ことになった|こととなった|こととした)$/;
+
+    const SPEAKER = /^([^、。はがをに]{1,12}(?:氏|さん|委員|議員|課長|部長|係長|室長|会長|校長|教頭|園長|館長|所長|局長|支店長|店長|理事長|理事|議長|町長|市長|村長|知事|代表|主任|主査|教諭|先生)|発言者\d+)は、?/;
+
+    const AI_INTRO = "あなたは打合せ記録を直す担当者です。下の【直す文】は、発言を第三者の目線でまとめた文です。発言した人が話している文に直してください。";
+    const AI_CONDITIONS = [
+        "「確認した」「質問した」「尋ねた」「説明した」「指摘した」「紹介した」「示した」「述べた」など、発言したことを表す言葉を取り除く。",
+        "質問は「〜はどうか。」「〜か。」、意見や事実は「〜である。」「〜だ。」、希望や依頼は「〜したい。」「〜してほしい。」で終える。「です」「ます」は使わない。",
+        "「合意した」「決定した」は、会議で決まったことなので、そのまま残す。",
+        "それ以外の言葉は変えない。人名、数字、日付、理由、対象、具体例を省かない。書かれていないことを足さない。",
+        "1つの番号につき1行で、先頭に【番号】を付けて、番号の順に全部書く。前置き、説明は書かない。"
+    ];
+    const AI_EXAMPLES = [
+        ["来月の会議で議題にするとされている点を確認し、費用も含まれるのかを尋ねた。", "来月の会議で議題にするとされているが、費用も含まれるのか。"],
+        ["段差が多く、車いすで通れない場所がある駅前の状況を説明。改修が進めば利用が増えると期待する。", "駅前には段差が多く、車いすで通れない場所がある。改修が進めば利用が増えると期待する。"],
+        ["人手を集める難しさを指摘した。", "人手を集めることが難しい。"],
+        ["住民の声を紹介し、早めの説明が必要だとした。", "住民の声があり、早めの説明が必要である。"],
+        ["会場の広さや設備について質問した。", "会場の広さや設備はどうか。"],
+        ["利用者の減少に触れ、割引の案を提示した。", "利用者が減少しており、割引の案がある。"]
+    ];
+    // ===== 調整するところはここまで =====
+
+    function applyFirst(rules, text) {
+        for (const [pattern, replacement] of rules) {
+            if (pattern.test(text)) {
+                const next = text.replace(pattern, replacement);
+                if (next !== text) return next;
+            }
+        }
+        return text;
+    }
+
+    function rewriteItem(source) {
+        const original = source.trim().replace(/。$/, "");
+        let text = original;
+        for (const [pattern, replacement] of MIDDLE_RULES) text = text.replace(pattern, replacement);
+        const sentences = text.split("。").map(s => s.trim()).filter(Boolean).map(s => {
+            const polite = applyFirst(POLITE_RULES, s);
+            let out = isFutureAction(polite) ? polite : applyFirst(ENDING_RULES, polite).replace(/か[？?]$/, "か");
+            if (out !== polite) {
+                for (const [pattern, replacement] of MIDDLE_SPEECH_ONLY_RULES) out = out.replace(pattern, replacement);
+            }
+            if (out !== s) out = out.replace(ADD_DEARU, "$&である");
+            return out;
+        });
+        const speaker = SPEAKER.exec(sentences[0] || "");
+        if (speaker && sentences[0] !== original.split("。")[0]) {
+            const rest = sentences[0].slice(speaker[0].length);
+            if (/(?:か|ほしい|たい)$/.test(rest)) sentences[0] = `${rest}（${speaker[1]}）`;
+            else if (!/(?:期待する|賛成である|求める|意向である|評価する|提案する|合意した|決定した|決めた|申し合わせた)$/.test(rest) && !LEFTOVER.test(rest)) sentences[0] = `${speaker[1]}によると、${rest}`;
+        }
+        return sentences.join("。") + "。";
+    }
+
+    function needsAi(text) {
+        return text.split("。").map(s => s.replace(/（[^（）]*）$/, "")).some(s => {
+            if (!s || isFutureAction(s)) return false;
+            if (LEFTOVER.test(s)) return true;
+            if (KEEP.test(s) || NOT_REPORTED_END.test(s)) return false;
+            const m = REPORTED.exec(s) || REPORTED_WITH_PARTICLE.exec(s);
+            if (!m) return false;
+            return !NOT_QUOTE_BEFORE_TO.test(s.slice(0, m.index) + m[1]);
+        });
+    }
+
+    function parseSource(text) {
+        const bullet = /^\s*(?:[・•]\s*|[-*]\s+|\d+[.)]\s+)/;
+        const lines = cleanSourceText(text).split("\n").map(l => l.trim()).filter(Boolean);
+        const hasBullets = lines.some(l => bullet.test(l));
+        const items = [];
+        const skipped = [];
+        let homeworkSection = false;
+        for (const line of lines) {
+            if (hasBullets ? !bullet.test(line) : !/。$/.test(line)) {
+                homeworkSection = HOMEWORK_HEADING.test(line) && line.length <= 30;
+                if (/。$/.test(line)) skipped.push(line);
+                continue;
+            }
+            const source = line.replace(bullet, "").trim();
+            if (!source) continue;
+            const homework = homeworkSection || HOMEWORK_SENTENCE.test(source.replace(/。$/, ""));
+            const result = homework
+                ? source.replace(/。$/, "").replace(/(?:ことになった|こととなった|こととした)$/, "")
+                : rewriteItem(source);
+            items.push({ source, homework, text: result, ai: !homework && needsAi(result), voice: !homework && VOICE_KEPT.test(result), warning: "" });
+        }
+        return { items, skipped };
+    }
+
+    function buildAiPrompt(items) {
+        const targets = items.map((item, i) => [i + 1, item]).filter(([, item]) => item.ai);
         return [
-            INTRO,
-            "",
-            "【条件】",
-            ...CONDITIONS.map((c, i) => `${i + 1}. ${c}`),
-            "",
-            "【直し方の例】",
-            ...EXAMPLES.flatMap(([before, after]) => [`元：${before}`, `結果：${after}`]),
-            "",
-            "【宿題の例】",
-            ...HOMEWORK_EXAMPLES.flatMap(([before, after]) => [`元：${before}`, `結果：${after}`])
+            AI_INTRO, "", "【条件】", ...AI_CONDITIONS.map((c, i) => `${i + 1}. ${c}`), "", "【直し方の例】",
+            ...AI_EXAMPLES.flatMap(([before, after]) => [`元：${before}`, `結果：${after}`]), "",
+            `【直す文】（全部で${targets.length}つ）`, ...targets.map(([n, item]) => `【${n}】${item.text}`)
         ].join("\n");
+    }
+
+    function numbersIn(text) {
+        return (text.normalize("NFKC").match(/\d+(?:[.,]\d+)*/g) || []).sort().join("|");
+    }
+
+    // AIの返答を番号で照らし合わせる。怪しい行は warning に理由を入れる
+    function mergeReply(items, reply) {
+        const answers = new Map();
+        for (const m of String(reply || "").matchAll(/【\s*(\d+)\s*】\s*([^【]*)/g)) {
+            const value = m[2].replace(/\s*\n\s*/g, " ").replace(/^結果：/, "").replace(/[*`]/g, "").trim();
+            if (value) answers.set(Number(m[1]), value);
+        }
+        return items.map((item, i) => {
+            if (!item.ai) return item;
+            const answer = answers.get(i + 1);
+            if (!answer) return { ...item, warning: "AIの返答にこの行がありません" };
+            const rawText = answer.replace(/^・/, "").replace(/。?$/, "。");
+            if (numbersIn(rawText) !== numbersIn(item.text)) return { ...item, warning: "AIの返答で数字が変わったため、元の文のままにしました" };
+            if (rawText.length < item.text.length * 0.5) return { ...item, warning: "AIの返答が短すぎるため、元の文のままにしました" };
+            const text = rewriteItem(rawText);
+            return { ...item, text, ai: false, voice: !item.homework && VOICE_KEPT.test(text), warning: needsAi(text) ? "言い回しが残っています" : "" };
+        });
+    }
+
+    function buildDocument(items, meta) {
+        const homework = items.filter(i => i.homework).map(i => `・宿題：${i.text}`);
+        const values = {
+            "日付": meta.date, "対応者": meta.staff, "案件": meta.caseName,
+            "宿題": homework.length ? homework.join("\n") : "・宿題なし",
+            "発言要旨": items.filter(i => !i.homework).map(i => `・${i.text}`).join("\n")
+        };
+        return OUTPUT_FORMAT.replace(/\{(日付|対応者|案件|宿題|発言要旨)\}/g, (m, key) => values[key]);
+    }
+
+    const WORK_KEY = "kaigirokuWork";
+
+    let baseItems = [];
+    let items = [];
+    let skipped = [];
+    let lastBuilt = "";
+    let made = false;
+    let merged = "";
+
+    const meetingDateEl = document.getElementById("meetingDate");
+    const staffNameEl = document.getElementById("staffName");
+    const caseNameEl = document.getElementById("caseName");
+    const rawLogEl = document.getElementById("rawLog");
+    const makeBtn = document.getElementById("makeBtn");
+    const outputSectionEl = document.getElementById("outputSection");
+    const finalTextEl = document.getElementById("finalText");
+    const summaryEl = document.getElementById("summary");
+    const voiceNoteEl = document.getElementById("voiceNote");
+    const warningsEl = document.getElementById("warnings");
+    const copyFinalBtn = document.getElementById("copyFinalBtn");
+    const aiSectionEl = document.getElementById("aiSection");
+    const aiLeadEl = document.getElementById("aiLead");
+    const aiLinesEl = document.getElementById("aiLines");
+    const copyAiBtn = document.getElementById("copyAiBtn");
+    const aiReplyEl = document.getElementById("aiReply");
+    const mergeBtn = document.getElementById("mergeBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const toolVersionEl = document.getElementById("toolVersion");
+
+    if (toolVersionEl) {
+        toolVersionEl.textContent = "版：" + TOOL_VERSION;
     }
 
     function formatJapaneseDate(dateValue) {
@@ -268,183 +697,6 @@
             .trim();
     }
 
-    function processLog() {
-        const log = cleanSourceText(document.getElementById('rawLog').value);
-        const resultDiv = document.getElementById('result');
-        const copyBtn = document.getElementById('copyBtn');
-
-        if (!log) {
-            alert("会議録を入力してください");
-            return;
-        }
-
-        const useBlankLines = document.getElementById('lineBreakMode').value === "blank";
-
-        const replacements = {
-            "{日付}": formatJapaneseDate(document.getElementById('meetingDate').value),
-            "{対応者}": document.getElementById('staffName').value.trim(),
-            "{案件}": document.getElementById('caseName').value.trim(),
-            "{宿題}": "（ここに宿題）",
-            "{発言要旨}": "（ここに発言要旨）"
-        };
-        let filledFormat = OUTPUT_FORMAT.replace(/\{(日付|対応者|案件|宿題|発言要旨)\}/g, (match) => replacements[match]);
-        let copyInstruction = "下の【出力形式】を1行目から順に、そのまま書き写して出力してください。すでに書かれている行、空欄、「◯」は変えず、元の文章から埋めないでください。宿題は「（ここに宿題）」の場所に、発言要旨の箇条書きは「（ここに発言要旨）」の場所にだけ書いてください。宿題を書いた後は、必ず「（主な発言）」の行を書き、その下に発言要旨を書いてください。「【出力形式】」という行、前置き、説明は書かないでください。";
-        if (useBlankLines) {
-            filledFormat = filledFormat
-                .split(/\r?\n/)
-                .filter(line => line.trim() !== "")
-                .join("\n\n");
-            copyInstruction = "下の【出力形式】を1行目から順に、そのまま書き写して出力してください。すでに書かれている行、空欄、「◯」は変えず、元の文章から埋めないでください。宿題は「（ここに宿題）」の場所に、発言要旨の箇条書きは「（ここに発言要旨）」の場所にだけ書いてください。宿題を書いた後は、必ず「（主な発言）」の行を書き、その下に発言要旨を書いてください。行と行の間の空行も、そのまま残してください。宿題と発言要旨の箇条書きも、1項目ごとに空行を1行はさんでください。「【出力形式】」という行、前置き、説明は書かないでください。";
-        }
-
-        const sections = [
-            buildInstruction(),
-            `【元の文章】\n${log}\n【元の文章はここまで】`,
-            copyInstruction,
-            `【出力形式】\n${filledFormat}`
-        ];
-
-        generatedPrompt = sections.join("\n\n");
-
-        resultDiv.textContent = "【以下の内容をコピーしてAIに貼り付けてください】\n\n" + generatedPrompt;
-        copyBtn.style.display = "block";
-    }
-
-    function restoreLayout(text, format) {
-        let body = String(text || "")
-            .replace(/\r\n?/g, "\n")
-            .split("\n")
-            .filter(line => !line.startsWith("```"))
-            .join("\n");
-
-        const placeholderRe = /\{(日付|対応者|案件|宿題|発言要旨)\}/;
-        const formatLines = String(format || "").replace(/\r\n?/g, "\n").split("\n");
-        const headings = [];
-        for (let i = 0; i < formatLines.length; i++) {
-            const line = formatLines[i];
-            if (line.trim() === "") continue;
-            const match = placeholderRe.exec(line);
-            const heading = match ? line.slice(0, match.index).trimEnd() : line.trim();
-            if (!heading) continue;
-            const blankBefore = i > 0 && formatLines[i - 1].trim() === "";
-            headings.push({ text: heading, blankBefore });
-        }
-
-        for (const { text: heading } of headings) {
-            const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const re = new RegExp(`[ \\t]+${escaped}`, "g");
-            body = body.replace(re, () => `\n${heading}`);
-        }
-
-        body = body.replace(/[ \t]+・/g, "\n・");
-
-        const lines = body
-            .split("\n")
-            .map(line => line.replace(/^[ \t]+|[ \t]+$/g, ""))
-            .filter(line => line !== "");
-
-        const insertBefore = new Set();
-        let searchFrom = 0;
-        for (const { text: heading, blankBefore } of headings) {
-            let foundIdx = -1;
-            for (let i = searchFrom; i < lines.length; i++) {
-                if (lines[i].startsWith(heading)) {
-                    foundIdx = i;
-                    break;
-                }
-            }
-            if (foundIdx === -1) continue;
-            if (blankBefore && foundIdx > 0) {
-                insertBefore.add(foundIdx);
-            }
-            searchFrom = foundIdx + 1;
-        }
-
-        const output = [];
-        for (let i = 0; i < lines.length; i++) {
-            if (insertBefore.has(i)) {
-                output.push("");
-            }
-            output.push(lines[i]);
-        }
-
-        return output.join("\n");
-    }
-
-    function ensureMainHeading(text) {
-        const normalized = String(text || "").replace(/\r\n?/g, "\n");
-        const lines = normalized.split("\n");
-        if (lines.some(line => line.startsWith("（主な発言）"))) {
-            return text;
-        }
-        let lastHwIdx = -1;
-        for (let i = 0; i < lines.length; i++) {
-            if (lines[i].startsWith("・宿題")) {
-                lastHwIdx = i;
-            }
-        }
-        if (lastHwIdx === -1) {
-            return text;
-        }
-        let nextIdx = lastHwIdx + 1;
-        while (nextIdx < lines.length && lines[nextIdx].trim() === "") {
-            nextIdx++;
-        }
-        return [
-            ...lines.slice(0, lastHwIdx + 1),
-            "",
-            "（主な発言）",
-            ...lines.slice(nextIdx)
-        ].join("\n");
-    }
-
-    function countSourceItems(text) {
-        const cleaned = cleanSourceText(text);
-        if (!cleaned) return 0;
-        const itemRe = /^\s*(?:[・•]|(?:[-*]|\d+[.)])\s)/;
-        return cleaned.split("\n").filter(line => itemRe.test(line)).length;
-    }
-
-    function countResultItems(text) {
-        return String(text || "")
-            .replace(/\r\n?/g, "\n")
-            .split("\n")
-            .map(line => line.trim())
-            .filter(line => line.startsWith("・") && line !== "・説明内容について了" && line !== "・宿題なし")
-            .length;
-    }
-
-    function tidyReply() {
-        const rawReply = document.getElementById('aiReply').value;
-        if (!rawReply.trim()) {
-            alert("AIの返答を貼り付けてください");
-            return;
-        }
-        tidiedText = ensureMainHeading(restoreLayout(rawReply, OUTPUT_FORMAT));
-        document.getElementById('tidyResult').textContent = tidiedText;
-
-        const itemCheckEl = document.getElementById('itemCheck');
-        const sourceCount = countSourceItems(document.getElementById('rawLog').value);
-        if (sourceCount === 0) {
-            itemCheckEl.textContent = "";
-            itemCheckEl.style.color = "";
-            itemCheckEl.style.fontWeight = "";
-        } else {
-            const resultCount = countResultItems(tidiedText);
-            if (sourceCount === resultCount) {
-                itemCheckEl.textContent = `項目の数は元の文章と同じです（${resultCount}項目）。`;
-                itemCheckEl.style.color = "";
-                itemCheckEl.style.fontWeight = "";
-            } else {
-                itemCheckEl.textContent = `元の文章は${sourceCount}項目、返答は${resultCount}項目です。抜けや重複がないか見比べてください。`;
-                itemCheckEl.style.color = "#dc3545";
-                itemCheckEl.style.fontWeight = "bold";
-            }
-        }
-
-        document.getElementById('tidyCopyBtn').style.display = "block";
-    }
-
     function copyText(text) {
         const failMessage = "コピーできませんでした。結果を選択して手動でコピーしてください。";
         if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
@@ -462,13 +714,247 @@
         }
     }
 
-    function copyResult() {
-        copyText(generatedPrompt);
+    function saveStaffName() {
+        try {
+            localStorage.setItem("staffName", staffNameEl.value);
+        } catch (e) {
+            // localStorage が使えない環境では無視する
+        }
     }
 
-    function copyTidyResult() {
-        copyText(tidiedText);
+    function loadStaffName() {
+        try {
+            const savedStaffName = localStorage.getItem("staffName");
+            if (savedStaffName !== null) {
+                staffNameEl.value = savedStaffName;
+            }
+        } catch (e) {
+            // localStorage が使えない環境では無視する
+        }
     }
+
+    function saveWork() {
+        try {
+            sessionStorage.setItem(WORK_KEY, JSON.stringify({
+                rawLog: rawLogEl.value,
+                meetingDate: meetingDateEl.value,
+                caseName: caseNameEl.value,
+                aiReply: aiReplyEl.value,
+                made,
+                merged,
+                finalText: finalTextEl.value
+            }));
+        } catch (e) {
+            // sessionStorage が使えない環境では無視する
+        }
+    }
+
+    function loadWork() {
+        let data;
+        try {
+            const raw = sessionStorage.getItem(WORK_KEY);
+            if (!raw) return;
+            data = JSON.parse(raw);
+        } catch (e) {
+            return;
+        }
+        if (!data || typeof data !== "object" || Array.isArray(data)) return;
+
+        rawLogEl.value = typeof data.rawLog === "string" ? data.rawLog : "";
+        meetingDateEl.value = typeof data.meetingDate === "string" ? data.meetingDate : "";
+        caseNameEl.value = typeof data.caseName === "string" ? data.caseName : "";
+        aiReplyEl.value = typeof data.aiReply === "string" ? data.aiReply : "";
+
+        if (data.made) {
+            const parsed = parseSource(rawLogEl.value);
+            baseItems = parsed.items;
+            skipped = parsed.skipped;
+            made = true;
+            merged = typeof data.merged === "string" ? data.merged : "";
+            items = merged ? mergeReply(baseItems, merged) : baseItems.slice();
+            render();
+            if (typeof data.finalText === "string") {
+                finalTextEl.value = data.finalText;
+            }
+        }
+    }
+
+    function render() {
+        const doc = buildDocument(items, {
+            date: formatJapaneseDate(meetingDateEl.value),
+            staff: staffNameEl.value.trim(),
+            caseName: caseNameEl.value.trim()
+        });
+        finalTextEl.value = doc;
+        lastBuilt = doc;
+        outputSectionEl.hidden = false;
+
+        const homeworkCount = items.filter(i => i.homework).length;
+        const speechCount = items.length - homeworkCount;
+        summaryEl.textContent = `元の文章の${items.length}項目をすべて入れました（発言${speechCount}・宿題${homeworkCount}）。`;
+
+        const voiceLines = items
+            .map((item, i) => [i + 1, item])
+            .filter(([, item]) => item.voice)
+            .map(([n, item]) => `${n}番目「${item.text.slice(0, 15)}…」`);
+        if (voiceLines.length === 0) {
+            voiceNoteEl.textContent = "";
+            voiceNoteEl.hidden = true;
+        } else {
+            voiceNoteEl.textContent = `「声」や「指摘」を残した行：${voiceLines.join("、")}。会議での発言そのものなら、上の欄で消してください。`;
+            voiceNoteEl.hidden = false;
+        }
+
+        warningsEl.textContent = "";
+        let warningCount = 0;
+        items.forEach((item, i) => {
+            const n = `${i + 1}番目「${item.text.slice(0, 15)}…」`;
+            if (item.ai && !item.warning) {
+                const li = document.createElement("li");
+                li.textContent = `${n}：言い回しが残っています`;
+                warningsEl.appendChild(li);
+                warningCount++;
+            } else if (item.warning) {
+                const li = document.createElement("li");
+                li.textContent = `${n}：${item.warning}`;
+                warningsEl.appendChild(li);
+                warningCount++;
+            }
+        });
+        for (const line of skipped) {
+            const li = document.createElement("li");
+            li.textContent = `箇条書きでないため入れていない文：${line}`;
+            warningsEl.appendChild(li);
+            warningCount++;
+        }
+        warningsEl.hidden = warningCount === 0;
+
+        const aiTargets = baseItems
+            .map((item, i) => [i + 1, item])
+            .filter(([, item]) => item.ai);
+        aiLinesEl.textContent = "";
+        if (aiTargets.length === 0) {
+            aiLeadEl.textContent = "";
+            aiSectionEl.hidden = true;
+        } else {
+            aiLeadEl.textContent = `規則で直しきれなかった行が${aiTargets.length}行あります。AIに直させるか、上の欄で直接直してください。`;
+            for (const [n, item] of aiTargets) {
+                const li = document.createElement("li");
+                li.value = n;
+                li.textContent = item.text;
+                aiLinesEl.appendChild(li);
+            }
+            aiSectionEl.hidden = false;
+        }
+    }
+
+    function handleMetaChange() {
+        if (!outputSectionEl.hidden && finalTextEl.value === lastBuilt) {
+            render();
+        }
+        saveWork();
+    }
+
+    makeBtn.addEventListener("click", () => {
+        if (!cleanSourceText(rawLogEl.value)) {
+            alert("元の文章を入力してください");
+            return;
+        }
+        const parsed = parseSource(rawLogEl.value);
+        if (parsed.items.length === 0) {
+            alert("項目が見つかりませんでした。Nottaの概要を箇条書きのまま貼り付けてください");
+            return;
+        }
+        if (!outputSectionEl.hidden && finalTextEl.value !== lastBuilt) {
+            if (!confirm("仕上がりの欄で直した内容は消えます。続けますか？")) {
+                return;
+            }
+        }
+        baseItems = parsed.items;
+        items = baseItems.slice();
+        skipped = parsed.skipped;
+        made = true;
+        merged = "";
+        aiReplyEl.value = "";
+        render();
+        saveWork();
+        outputSectionEl.scrollIntoView({ block: "start" });
+    });
+
+    copyFinalBtn.addEventListener("click", () => {
+        copyText(finalTextEl.value);
+    });
+
+    copyAiBtn.addEventListener("click", () => {
+        copyText(buildAiPrompt(baseItems));
+    });
+
+    mergeBtn.addEventListener("click", () => {
+        const reply = aiReplyEl.value;
+        if (!reply.trim()) {
+            alert("AIの返答を貼り付けてください");
+            return;
+        }
+        if (!/【\s*\d+\s*】/.test(reply)) {
+            alert("返答に【番号】が見つかりませんでした。AIの返答を全部貼り付けてください");
+            return;
+        }
+        if (finalTextEl.value !== lastBuilt) {
+            if (!confirm("仕上がりの欄で直した内容は消えます。続けますか？")) {
+                return;
+            }
+        }
+        items = mergeReply(baseItems, reply);
+        merged = reply;
+        render();
+        saveWork();
+        outputSectionEl.scrollIntoView({ block: "start" });
+    });
+
+    clearBtn.addEventListener("click", () => {
+        if (!confirm("入力した文章と会議録を消しますか？")) {
+            return;
+        }
+        try {
+            sessionStorage.removeItem(WORK_KEY);
+        } catch (e) {
+            // sessionStorage が使えない環境では無視する
+        }
+        meetingDateEl.value = "";
+        caseNameEl.value = "";
+        rawLogEl.value = "";
+        finalTextEl.value = "";
+        aiReplyEl.value = "";
+        baseItems = [];
+        items = [];
+        skipped = [];
+        lastBuilt = "";
+        made = false;
+        merged = "";
+        summaryEl.textContent = "";
+        voiceNoteEl.textContent = "";
+        voiceNoteEl.hidden = true;
+        warningsEl.textContent = "";
+        warningsEl.hidden = true;
+        aiLeadEl.textContent = "";
+        aiLinesEl.textContent = "";
+        outputSectionEl.hidden = true;
+        aiSectionEl.hidden = true;
+    });
+
+    meetingDateEl.addEventListener("input", handleMetaChange);
+    meetingDateEl.addEventListener("change", handleMetaChange);
+    staffNameEl.addEventListener("input", () => {
+        saveStaffName();
+        handleMetaChange();
+    });
+    caseNameEl.addEventListener("input", handleMetaChange);
+    rawLogEl.addEventListener("input", saveWork);
+    aiReplyEl.addEventListener("input", saveWork);
+    finalTextEl.addEventListener("input", saveWork);
+
+    loadStaffName();
+    loadWork();
 
     if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
         const offlineStatusEl = document.getElementById('offlineStatus');
