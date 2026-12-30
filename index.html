@@ -121,6 +121,7 @@
     <textarea id="rawLog" rows="10" placeholder="ここにNottaの概要を貼り付けてください"></textarea>
 
     <button id="makeBtn" type="button">会議録を作る</button>
+    <p id="staleNote" class="hint" hidden>元の文章が変わっています。「会議録を作る」を押すと、下の仕上がりに反映されます。</p>
 
     <section id="outputSection" hidden>
         <p id="rebuildNote" class="hint" hidden></p>
@@ -149,7 +150,10 @@
 
 <script>
     // ===== 調整するときは、ここだけを直す =====
-    const TOOL_VERSION = "2026-12-30i";
+    const TOOL_VERSION = "2026-12-30j";
+
+    // 元の文章を貼り付けたら、ボタンを押さなくても会議録を作る
+    const AUTO_MAKE_ON_PASTE = true;
 
     const OUTPUT_FORMAT = [
         "日　付：{日付}",
@@ -950,6 +954,7 @@
     const JOIN_PREV_PARTICLE = /[をがはのとや]$/;
     const JOIN_KATAKANA_PREV_END = /[ァィゥェォッャュョー]$/;
     const JOIN_KATAKANA_NEXT_START = /^[ァ-ヴー]{1,3}[をがはにのでとも]/;
+    const JOIN_QUOTED_TAIL = /(?:との|という|といった|旨の)[^。、\s]{1,8}[がを][^。、\s]{1,8}た。?$/;
 
     const AI_INTRO = "あなたは打合せ記録を直す担当者です。下の【直す文】は、発言を第三者の目線でまとめた文です。発言した人が話している文に直してください。";
     const AI_CONDITIONS = [
@@ -967,6 +972,12 @@
         ["会場の広さや設備について質問した。", "会場の広さや設備はどうか。"],
         ["利用者の減少に触れ、割引の案を提示した。", "利用者が減少しており、割引の案がある。"]
     ];
+
+    // この端末で規則が働くかを確かめる例文（[元, 正しい結果]）
+    const SELF_CHECK = [
+        ["受付を早く始めるのが望ましいとの考えが示された。", "受付を早く始めるのが望ましい。"],
+        ["椅子は倉庫にあると説明した。", "椅子は倉庫にある。"]
+    ];
     // ===== 調整するところはここまで =====
 
     function applyFirst(rules, text) {
@@ -979,7 +990,7 @@
         return text;
     }
 
-    function rewriteItem(source) {
+    function rewriteOnce(source) {
         const original = source.replace(/\*\*/g, "").trim().replace(/。$/, "");
         let text = original;
         for (const [pattern, replacement] of MIDDLE_RULES) text = text.replace(pattern, replacement);
@@ -1021,6 +1032,66 @@
         });
     }
 
+    // 文末に付いた余分な記号と、文の中の空白を外す（言い回しが隠れているときだけ使う）
+    function stripDecoration(sentence) {
+        const closers = (sentence.match(/[」』]/g) || []).length > (sentence.match(/[「『]/g) || []).length;
+        const trailing = closers ? /[\s」』．.…,，、!！]+$/ : /[\s．.…,，、!！]+$/;
+        return sentence.replace(trailing, "").replace(/\s+/g, "");
+    }
+
+    // 1回で直らなかった文を、文末の（）や「：」の前と切り離してもう一度直す
+    function fixStubborn(sentence) {
+        const paren = /（[^（）]*）$/.exec(sentence);
+        const tail = paren ? paren[0] : "";
+        const body = paren ? sentence.slice(0, paren.index) : sentence;
+        if (needsAi(body)) {
+            const again = rewriteOnce(body).replace(/。$/, "");
+            if (!needsAi(again)) return again + tail;
+        }
+        const colon = body.lastIndexOf("：");
+        if (colon > 0) {
+            const rest = body.slice(colon + 1);
+            if (needsAi(rest)) {
+                const again = rewriteOnce(rest).replace(/。$/, "");
+                if (!needsAi(again)) return body.slice(0, colon + 1) + again + tail;
+            }
+        }
+        return sentence;
+    }
+
+    // 規則で直す入口。空白や記号で規則が外れた文も、必ずもう一度直す
+    function rewriteItem(source) {
+        const prepared = source.split("。").map(sentence => {
+            const stripped = stripDecoration(sentence);
+            return stripped !== sentence.trim() && needsAi(stripped) ? stripped : sentence;
+        });
+        // 「：」の前にも言い回しがあるときは、前と後ろを別々に直す（後ろの文が消えないようにする）
+        const colonAt = sentence => {
+            const at = sentence.indexOf("：");
+            return at > 0 && sentence.slice(at + 1).trim() && (needsAi(sentence.slice(0, at)) || /た$|か[？?]?と/.test(sentence.slice(0, at))) ? at : -1;
+        };
+        if (prepared.some(sentence => colonAt(sentence) >= 0)) {
+            return prepared.filter(sentence => sentence.trim()).map(sentence => {
+                const at = colonAt(sentence);
+                if (at < 0) return rewriteItem(sentence);
+                return rewriteItem(sentence.slice(0, at)).replace(/。$/, "") + "：" + rewriteItem(sentence.slice(at + 1));
+            }).join("");
+        }
+        return rewriteOnce(prepared.join("。")).replace(/。$/, "").split("。").map(fixStubborn).join("。") + "。";
+    }
+
+    // できあがった会議録を行ごとに見直し、残っている言い回しを直す
+    function sweepDocument(text) {
+        return text.split("\n").map(line => {
+            const mark = /^・?(?:宿題：)?/.exec(line)[0];
+            const body = line.slice(mark.length);
+            // 手で書いた「です」「ます」だけの行は変えない
+            if (!body.trim() || !needsAi(body.split("。").map(toPlain).join("。"))) return line;
+            const fixed = rewriteItem(body);
+            return mark + (/。$/.test(body) ? fixed : fixed.replace(/。$/, ""));
+        }).join("\n");
+    }
+
     function isSpeakerHeadingLabel(label) {
         if (!label || label.length > 30) return false;
         if (HOMEWORK_HEADING.test(label) || SPEAKER_SECTION_TITLE.test(label)) return false;
@@ -1058,17 +1129,25 @@
                 && !BULLET_LINE.test(line)
                 && !isJoinHeadingLine(line)
                 && !JOIN_NEXT_BLOCK_START.test(line);
+            let shouldJoin = false;
             if (canJoin) {
                 const prevContent = prev.replace(BULLET_LINE, "").replace(/\*\*/g, "").trim();
                 const hitA = JOIN_CONT_START.test(line);
                 const hitB = JOIN_PREV_COMMA.test(prevContent)
                     || (prevContent.length >= JOIN_MIN_PARTICLE_LEN && JOIN_PREV_PARTICLE.test(prevContent));
                 const hitC = JOIN_KATAKANA_PREV_END.test(prevContent) && JOIN_KATAKANA_NEXT_START.test(line);
-                if (hitA || hitB || hitC) {
-                    const sep = /[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(line) ? " " : "";
-                    out[out.length - 1] = prev + sep + line;
-                    continue;
+                shouldJoin = hitA || hitB || hitC;
+            }
+            if (!shouldJoin && prev !== "" && !/。$/.test(prev) && !BULLET_LINE.test(line) && !/^#/.test(line) && !isJoinHeadingLine(line)) {
+                const m = JOIN_QUOTED_TAIL.exec(prev + line);
+                if (m && m.index < prev.length) {
+                    shouldJoin = true;
                 }
+            }
+            if (shouldJoin) {
+                const sep = /[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(line) ? " " : "";
+                out[out.length - 1] = prev + sep + line;
+                continue;
             }
             out.push(line);
         }
@@ -1118,7 +1197,8 @@
             if (!content) continue;
 
             const label = content.replace(/\*\*/g, "").trim().replace(/[：:]+$/, "").trim();
-            const isShortNonSentence = !/。$/.test(content) && label.length > 0 && label.length <= 30;
+            // 「。」のない短い文（〜との考えが示された等）を見出しと間違えて落とさないため、言い回しが残る行は除く
+            const isShortNonSentence = !/。$/.test(content) && label.length > 0 && label.length <= 30 && !needsAi(stripDecoration(label));
 
             // 見出し行かどうかの判定（発言者見出しの後は、「#」のない短い通常行は発言として扱う）
             const explicitSpeaker = isShortNonSentence && isSpeakerHeadingLabel(label);
@@ -1259,7 +1339,8 @@
             .replace(/[\u00ad\u200b\u200c\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "")
             .replace(/[ぁ-ゖァ-ヺ][\u3099\u309a]/g, c => c.normalize("NFC"))
             .replace(/[\u2e80-\u2fdf]/g, c => c.normalize("NFKC"))
-            .replace(/｡/g, "。");
+            .replace(/｡/g, "。")
+            .replace(/([ぁ-ゖァ-ヺ一-鿿、。])[\ufe00-\ufe0f]/g, "$1");
     }
 
     function numbersIn(text) {
@@ -1329,6 +1410,7 @@
     let dropped = [];
     let lastBuilt = "";
     let made = false;
+    let madeSource = "";
     let merged = "";
     let previousText = "";
     let showingPrevious = false;
@@ -1338,6 +1420,7 @@
     const caseNameEl = document.getElementById("caseName");
     const rawLogEl = document.getElementById("rawLog");
     const makeBtn = document.getElementById("makeBtn");
+    const staleNoteEl = document.getElementById("staleNote");
     const outputSectionEl = document.getElementById("outputSection");
     const rebuildNoteEl = document.getElementById("rebuildNote");
     const restoreBtn = document.getElementById("restoreBtn");
@@ -1355,8 +1438,19 @@
     const clearBtn = document.getElementById("clearBtn");
     const toolVersionEl = document.getElementById("toolVersion");
 
+    function runSelfCheck() {
+        try {
+            return SELF_CHECK.every(([source, expected]) => rewriteItem(source) === expected);
+        } catch (e) {
+            return false;
+        }
+    }
+
     if (toolVersionEl) {
-        toolVersionEl.textContent = "版：" + TOOL_VERSION;
+        const selfCheckOk = runSelfCheck();
+        toolVersionEl.textContent = selfCheckOk
+            ? `版：${TOOL_VERSION}（この端末での点検：合格）`
+            : `版：${TOOL_VERSION}（この端末での点検：不合格。この表示を Claude に伝えてください）`;
     }
 
     function formatJapaneseDate(dateValue) {
@@ -1440,6 +1534,10 @@
         }
     }
 
+    function updateStaleNote() {
+        staleNoteEl.hidden = !made || rawLogEl.value === madeSource;
+    }
+
     function saveWork() {
         try {
             sessionStorage.setItem(WORK_KEY, JSON.stringify({
@@ -1449,6 +1547,7 @@
                 caseName: caseNameEl.value,
                 aiReply: aiReplyEl.value,
                 made,
+                madeSource,
                 merged,
                 finalText: finalTextEl.value,
                 previousText,
@@ -1476,12 +1575,12 @@
         aiReplyEl.value = typeof data.aiReply === "string" ? data.aiReply : "";
 
         if (data.made) {
-            const parsed = parseSource(rawLogEl.value);
-            baseItems = parsed.items;
-            dropped = parsed.dropped;
-            made = true;
-
             if (data.toolVersion !== TOOL_VERSION) {
+                const parsed = parseSource(rawLogEl.value);
+                baseItems = parsed.items;
+                dropped = parsed.dropped;
+                made = true;
+                madeSource = rawLogEl.value;
                 merged = "";
                 aiReplyEl.value = "";
                 items = baseItems.slice();
@@ -1492,17 +1591,23 @@
                 updateRebuildNotice();
                 saveWork();
             } else {
+                madeSource = typeof data.madeSource === "string" ? data.madeSource : rawLogEl.value;
+                const parsed = parseSource(madeSource);
+                baseItems = parsed.items;
+                dropped = parsed.dropped;
+                made = true;
                 merged = typeof data.merged === "string" ? data.merged : "";
                 items = merged ? mergeReply(baseItems, merged) : baseItems.slice();
                 render();
                 if (typeof data.finalText === "string") {
-                    finalTextEl.value = data.finalText;
+                    finalTextEl.value = sweepDocument(data.finalText);
                 }
                 previousText = typeof data.previousText === "string" ? data.previousText : "";
                 showingPrevious = Boolean(data.showingPrevious) && !previousText;
                 updateRebuildNotice();
             }
         }
+        updateStaleNote();
     }
 
     function render() {
@@ -1581,7 +1686,7 @@
         saveWork();
     }
 
-    makeBtn.addEventListener("click", () => {
+    function makeDocument() {
         if (!cleanSourceText(rawLogEl.value)) {
             alert("元の文章を入力してください");
             return;
@@ -1600,15 +1705,19 @@
         items = baseItems.slice();
         dropped = parsed.dropped;
         made = true;
+        madeSource = rawLogEl.value;
         merged = "";
         aiReplyEl.value = "";
         previousText = "";
         showingPrevious = false;
         updateRebuildNotice();
         render();
+        updateStaleNote();
         saveWork();
         outputSectionEl.scrollIntoView({ block: "start" });
-    });
+    }
+
+    makeBtn.addEventListener("click", makeDocument);
 
     restoreBtn.addEventListener("click", () => {
         if (!previousText) return;
@@ -1617,7 +1726,7 @@
                 return;
             }
         }
-        finalTextEl.value = previousText;
+        finalTextEl.value = sweepDocument(previousText);
         previousText = "";
         showingPrevious = true;
         updateRebuildNotice();
@@ -1625,6 +1734,11 @@
     });
 
     copyFinalBtn.addEventListener("click", () => {
+        const swept = sweepDocument(finalTextEl.value);
+        if (swept !== finalTextEl.value) {
+            finalTextEl.value = swept;
+            saveWork();
+        }
         copyText(finalTextEl.value);
     });
 
@@ -1676,10 +1790,12 @@
         dropped = [];
         lastBuilt = "";
         made = false;
+        madeSource = "";
         merged = "";
         previousText = "";
         showingPrevious = false;
         updateRebuildNotice();
+        updateStaleNote();
         summaryEl.textContent = "";
         voiceNoteEl.textContent = "";
         voiceNoteEl.hidden = true;
@@ -1698,7 +1814,18 @@
         handleMetaChange();
     });
     caseNameEl.addEventListener("input", handleMetaChange);
-    rawLogEl.addEventListener("input", saveWork);
+    rawLogEl.addEventListener("input", () => {
+        updateStaleNote();
+        saveWork();
+    });
+    rawLogEl.addEventListener("paste", () => {
+        if (!AUTO_MAKE_ON_PASTE) return;
+        setTimeout(() => {
+            if (!cleanSourceText(rawLogEl.value)) return;
+            if (!parseSource(rawLogEl.value).items.some(i => !i.headingOnly)) return;
+            makeDocument();
+        }, 0);
+    });
     aiReplyEl.addEventListener("input", saveWork);
     finalTextEl.addEventListener("input", saveWork);
 
