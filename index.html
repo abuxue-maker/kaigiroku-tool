@@ -149,7 +149,7 @@
 
 <script>
     // ===== 調整するときは、ここだけを直す =====
-    const TOOL_VERSION = "2026-12-30h";
+    const TOOL_VERSION = "2026-12-30i";
 
     const OUTPUT_FORMAT = [
         "日　付：{日付}",
@@ -1252,6 +1252,16 @@
         ].join("\n");
     }
 
+    // 見た目は同じでも別の文字になっているものをそろえる（分かれた濁点、見えない文字、部首の文字、改行の別形）
+    function unifyCharacters(text) {
+        return String(text || "")
+            .replace(/[\u2028\u2029\u000b\u000c\u0085]/g, "\n")
+            .replace(/[\u00ad\u200b\u200c\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "")
+            .replace(/[ぁ-ゖァ-ヺ][\u3099\u309a]/g, c => c.normalize("NFC"))
+            .replace(/[\u2e80-\u2fdf]/g, c => c.normalize("NFKC"))
+            .replace(/｡/g, "。");
+    }
+
     function numbersIn(text) {
         return (text.normalize("NFKC").match(/\d+(?:[.,]\d+)*/g) || []).sort().join("|");
     }
@@ -1259,7 +1269,7 @@
     // AIの返答を番号で照らし合わせる。怪しい行は warning に理由を入れる
     function mergeReply(items, reply) {
         const answers = new Map();
-        for (const m of String(reply || "").matchAll(/【\s*(\d+)\s*】\s*([^【]*)/g)) {
+        for (const m of unifyCharacters(reply).matchAll(/【\s*(\d+)\s*】\s*([^【]*)/g)) {
             const value = m[2].replace(/\s*\n\s*/g, " ").replace(/^結果：/, "").replace(/[*`]/g, "").trim();
             if (value) answers.set(Number(m[1]), value);
         }
@@ -1366,7 +1376,7 @@
     }
 
     function cleanSourceText(text) {
-        return String(text || "")
+        return unifyCharacters(text)
             .replace(/\r\n?/g, "\n")
             .replace(/[ \t]*\[\d{1,2}:\d{2}(?::\d{2})?\]\([^)]*\)/g, "")
             // 文末の「。」の直前・直後と行末にある1〜3桁の注番号（[1]、[2][3]、［1］）を取り除く
